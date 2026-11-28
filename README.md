@@ -122,8 +122,11 @@ Dashboard, in a second terminal:
 ```powershell
 cd frontend
 cmd /c npm install
-cmd /c npm run dev
+cmd /c npm run build
+cmd /c npm run preview -- --host 127.0.0.1 --port 5173
 ```
+
+For frontend development with HMR, use `cmd /c npm run dev` instead.
 
 Open:
 
@@ -134,16 +137,19 @@ Open:
 Windows launchers:
 
 ```text
-scripts\start_all.bat
+scripts\start_all.bat          API + production dashboard
+scripts\start_all_dev.bat      API + Vite dev dashboard
 scripts\start_backend.bat
-scripts\start_frontend.bat
+scripts\start_frontend.bat     Vite dev server
+scripts\start_frontend_prod.bat  build + production preview
 scripts\stop_all.bat
 scripts\bootstrap_data.bat
 scripts\refresh_data.bat
 scripts\run_tests.bat
 ```
 
-`scripts\start_all.bat` opens the API and dashboard in separate windows.
+`scripts\start_all.bat` builds the production bundle and serves it at port
+5173. Use `scripts\start_all_dev.bat` while changing frontend code.
 
 ## Dashboard
 
@@ -172,6 +178,29 @@ The React dashboard is a clean, light-first workstation:
 - **Research Memory** — Obsidian connection status, rendered daily note, note
   folders, and the exact write commands.
 - **System Health** — database coverage, freshness, providers, engines, warnings.
+
+## Performance
+
+The dashboard is optimized for local tab switching:
+
+- **Route-level lazy loading** — each page is a separate Vite chunk; the sidebar
+  starts the chunk download on hover, focus, or pointer-down.
+- **Client response cache** — GET responses are reused for 30 seconds with
+  in-flight request deduplication. Cached pages render immediately; stale data
+  revalidates in the background. Mutations clear the cache.
+- **Backend market cache** — the 44-asset technical scan is cached for 120 seconds
+  and refreshed in the background every 60 seconds, so dashboard requests stay
+  warm after startup.
+- **Health cache** — expensive candle coverage counts are cached for 30 seconds.
+- **GZip** — JSON responses over 1 KB are compressed.
+- **Lean candle reads** — SQL selects only the columns needed for DataFrames, and
+  dashboard scans use a 320-candle window.
+- **Production dashboard by default** — `start_all.bat` serves the built bundle;
+  `start_all_dev.bat` is for HMR development.
+
+Local measurements after warmup: markets ~2 ms, overview ~7–42 ms, signals
+~10–16 ms, and cached tab switches ~6–26 ms with zero repeated API requests.
+The production build cold-loads the overview shell in about 100 ms.
 
 ## API
 

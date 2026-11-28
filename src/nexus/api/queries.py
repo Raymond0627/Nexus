@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
+import threading
+import time
 from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -40,6 +43,13 @@ from nexus.storage.repositories import (
 )
 
 PHASE = "Phase 9–14"
+MARKET_ROWS_TTL_SECONDS = 120.0
+MARKET_ROWS_CANDLE_WINDOW = 320
+_MARKET_ROWS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_MARKET_ROWS_LOCK = threading.Lock()
+_HEALTH_SUMMARY_TTL_SECONDS = 30.0
+_HEALTH_SUMMARY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_HEALTH_SUMMARY_LOCK = threading.Lock()
 ENGINE_DEFINITIONS = [
     ("technical", "Technical", "active", "Phase 3", "Indicators, regimes, and technical score."),
     ("news", "News", "planned", "Phase 4", "Event extraction, credibility, and asset mapping."),
@@ -196,13 +206,39 @@ def engine_statuses(
 
 
 def market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
+    """Return the latest technical snapshot with a short-lived in-process cache.
+
+    The dashboard and several intelligence endpoints all need the same 44-asset
+    scan. Recomputing hundreds of indicators for every tab switch is wasteful, so
+    results are cached per database/timeframe for a few seconds.
+    """
+    if settings.app.environment == "test":
+        return _compute_market_rows(session, settings)
+    key = f"{session.get_bind().url}|{settings.analysis.base_timeframe}"
+    now = time.monotonic()
+    with _MARKET_ROWS_LOCK:
+        cached = _MARKET_ROWS_CACHE.get(key)
+        if cached is not None and cached[0] > now:
+            return copy.deepcopy(cached[1])
+    rows = _compute_market_rows(session, settings)
+    with _MARKET_ROWS_LOCK:
+        _MARKET_ROWS_CACHE[key] = (now + MARKET_ROWS_TTL_SECONDS, rows)
+    return copy.deepcopy(rows)
+
+
+def _compute_market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
     """Compute the latest technical snapshot for every active asset."""
     assets = get_assets(session)
     snapshots = latest_snapshots(session)
     rows: list[dict[str, Any]] = []
 
     for asset in assets:
-        frame = load_candles(session, asset.symbol, settings.analysis.base_timeframe, limit=500)
+        frame = load_candles(
+            session,
+            asset.symbol,
+            settings.analysis.base_timeframe,
+            limit=MARKET_ROWS_CANDLE_WINDOW,
+        )
         features = (
             compute_features(frame, settings.analysis.base_timeframe) if not frame.empty else frame
         )
@@ -533,6 +569,21 @@ def market_regime(rows: list[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _cached_health_summary(session: Session, settings: Settings) -> dict[str, Any]:
+    if settings.app.environment == "test":
+        return health_summary(session)
+    key = str(session.get_bind().url)
+    now = time.monotonic()
+    with _HEALTH_SUMMARY_LOCK:
+        cached = _HEALTH_SUMMARY_CACHE.get(key)
+        if cached is not None and cached[0] > now:
+            return copy.deepcopy(cached[1])
+    summary = health_summary(session)
+    with _HEALTH_SUMMARY_LOCK:
+        _HEALTH_SUMMARY_CACHE[key] = (now + _HEALTH_SUMMARY_TTL_SECONDS, summary)
+    return copy.deepcopy(summary)
+
+
 def health(
     session: Session,
     settings: Settings,
@@ -540,7 +591,7 @@ def health(
     scheduler_running: bool,
     secrets_configured: bool | None = None,
 ) -> dict[str, Any]:
-    summary = health_summary(session)
+    summary = _cached_health_summary(session, settings)
     secrets = get_secrets()
     ai_configured = secrets.has_ai if secrets_configured is None else secrets_configured
     news_events = news_count(session)

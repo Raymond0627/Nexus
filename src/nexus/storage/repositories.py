@@ -163,7 +163,18 @@ def load_candles(
     end: datetime | None = None,
 ) -> pd.DataFrame:
     """Load candles oldest-first as a typed dataframe."""
-    stmt = select(Candle).where(
+    stmt = select(
+        Candle.open_time,
+        Candle.close_time,
+        Candle.open,
+        Candle.high,
+        Candle.low,
+        Candle.close,
+        Candle.volume,
+        Candle.quote_volume,
+        Candle.trades,
+        Candle.source,
+    ).where(
         Candle.symbol == symbol,
         Candle.timeframe == timeframe,
     )
@@ -175,28 +186,12 @@ def load_candles(
     if limit is not None:
         stmt = stmt.limit(limit)
 
-    rows = list(session.scalars(stmt).all())
+    rows = session.execute(stmt).all()
     rows.reverse()
     if not rows:
         return pd.DataFrame(columns=CANDLE_COLUMNS)
 
-    frame = pd.DataFrame(
-        [
-            {
-                "open_time": as_utc(row.open_time),
-                "close_time": as_utc(row.close_time),
-                "open": row.open,
-                "high": row.high,
-                "low": row.low,
-                "close": row.close,
-                "volume": row.volume,
-                "quote_volume": row.quote_volume,
-                "trades": row.trades,
-                "source": row.source,
-            }
-            for row in rows
-        ]
-    )
+    frame = pd.DataFrame(rows, columns=CANDLE_COLUMNS)
     frame["open_time"] = pd.to_datetime(frame["open_time"], utc=True)
     frame["close_time"] = pd.to_datetime(frame["close_time"], utc=True)
     return frame
@@ -242,8 +237,22 @@ def add_snapshots(session: Session, rows: Iterable[Mapping[str, Any]]) -> int:
 
 
 def latest_snapshots(session: Session) -> dict[str, MarketSnapshot]:
-    """Return the newest snapshot per symbol."""
-    rows = session.scalars(select(MarketSnapshot).order_by(MarketSnapshot.observed_at.desc())).all()
+    """Return the newest snapshot per symbol using a grouped join."""
+    latest_times = (
+        select(
+            MarketSnapshot.symbol.label("symbol"),
+            func.max(MarketSnapshot.observed_at).label("max_time"),
+        )
+        .group_by(MarketSnapshot.symbol)
+        .subquery()
+    )
+    rows = session.scalars(
+        select(MarketSnapshot).join(
+            latest_times,
+            (MarketSnapshot.symbol == latest_times.c.symbol)
+            & (MarketSnapshot.observed_at == latest_times.c.max_time),
+        )
+    ).all()
     latest: dict[str, MarketSnapshot] = {}
     for row in rows:
         latest.setdefault(row.symbol, row)
@@ -272,8 +281,20 @@ def add_derivatives_metrics(session: Session, rows: Iterable[Mapping[str, Any]])
 
 
 def latest_derivatives(session: Session) -> dict[str, DerivativesMetric]:
+    latest_times = (
+        select(
+            DerivativesMetric.symbol.label("symbol"),
+            func.max(DerivativesMetric.observed_at).label("max_time"),
+        )
+        .group_by(DerivativesMetric.symbol)
+        .subquery()
+    )
     rows = session.scalars(
-        select(DerivativesMetric).order_by(DerivativesMetric.observed_at.desc())
+        select(DerivativesMetric).join(
+            latest_times,
+            (DerivativesMetric.symbol == latest_times.c.symbol)
+            & (DerivativesMetric.observed_at == latest_times.c.max_time),
+        )
     ).all()
     latest: dict[str, DerivativesMetric] = {}
     for row in rows:
@@ -306,7 +327,23 @@ def add_onchain_metrics(session: Session, rows: Iterable[Mapping[str, Any]]) -> 
 
 
 def latest_onchain(session: Session) -> dict[tuple[str, str], OnchainMetric]:
-    rows = session.scalars(select(OnchainMetric).order_by(OnchainMetric.observed_at.desc())).all()
+    latest_times = (
+        select(
+            OnchainMetric.asset.label("asset"),
+            OnchainMetric.metric.label("metric"),
+            func.max(OnchainMetric.observed_at).label("max_time"),
+        )
+        .group_by(OnchainMetric.asset, OnchainMetric.metric)
+        .subquery()
+    )
+    rows = session.scalars(
+        select(OnchainMetric).join(
+            latest_times,
+            (OnchainMetric.asset == latest_times.c.asset)
+            & (OnchainMetric.metric == latest_times.c.metric)
+            & (OnchainMetric.observed_at == latest_times.c.max_time),
+        )
+    ).all()
     latest: dict[tuple[str, str], OnchainMetric] = {}
     for row in rows:
         latest.setdefault((row.asset, row.metric), row)
@@ -338,8 +375,20 @@ def add_macro_observations(session: Session, rows: Iterable[Mapping[str, Any]]) 
 
 
 def latest_macro(session: Session) -> dict[str, MacroObservation]:
+    latest_times = (
+        select(
+            MacroObservation.series_id.label("series_id"),
+            func.max(MacroObservation.observed_at).label("max_time"),
+        )
+        .group_by(MacroObservation.series_id)
+        .subquery()
+    )
     rows = session.scalars(
-        select(MacroObservation).order_by(MacroObservation.observed_at.desc())
+        select(MacroObservation).join(
+            latest_times,
+            (MacroObservation.series_id == latest_times.c.series_id)
+            & (MacroObservation.observed_at == latest_times.c.max_time),
+        )
     ).all()
     latest: dict[str, MacroObservation] = {}
     for row in rows:
@@ -386,7 +435,7 @@ def health_summary(session: Session) -> dict[str, Any]:
     asset_count = int(
         session.scalar(select(func.count()).select_from(Asset).where(Asset.active.is_(True))) or 0
     )
-    candle_total = int(session.scalar(select(func.count()).select_from(Candle)) or 0)
+    candle_total = 0
     by_timeframe = {}
     rows = session.execute(
         select(
@@ -397,6 +446,7 @@ def health_summary(session: Session) -> dict[str, Any]:
         ).group_by(Candle.timeframe)
     ).all()
     for timeframe, count, first, last in rows:
+        candle_total += int(count)
         by_timeframe[str(timeframe)] = {
             "count": int(count),
             "first": as_utc(first).isoformat() if first else None,

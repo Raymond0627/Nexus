@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { getJson } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getJson, peekJson } from "../api";
 
 export interface ApiState<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
   reload: () => Promise<void>;
+}
+
+interface ApiSnapshot<T> {
+  data: T | null;
+  error: string | null;
+  loading: boolean;
 }
 
 export function useApi<T>(
@@ -27,26 +33,72 @@ export function useApi<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paramKey]);
 
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const url = `${path}${query}`;
+  const [state, setState] = useState<ApiSnapshot<T>>(() => {
+    const cached = peekJson<T>(url);
+    return {
+      data: cached?.data ?? null,
+      error: null,
+      loading: !cached,
+    };
+  });
+  const requestId = useRef(0);
+  const previousUrl = useRef(url);
+
+  const fetchData = useCallback(
+    async (force: boolean) => {
+      const cached = peekJson<T>(url);
+      if (cached) {
+        setState({
+          data: cached.data,
+          error: null,
+          loading: false,
+        });
+        if (cached.fresh && !force) return;
+      }
+
+      const id = ++requestId.current;
+      setState((previous) => ({
+        data: previous.data,
+        error: null,
+        loading: previous.data === null,
+      }));
+
+      try {
+        const payload = await getJson<T>(url, { force });
+        if (id === requestId.current) {
+          setState({ data: payload, error: null, loading: false });
+        }
+      } catch (error) {
+        if (id === requestId.current) {
+          const message = error instanceof Error ? error.message : "Request failed";
+          setState((previous) => ({
+            data: previous.data,
+            error: previous.data === null ? message : null,
+            loading: false,
+          }));
+        }
+      }
+    },
+    [url],
+  );
 
   const reload = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const payload = await getJson<T>(`${path}${query}`);
-      setData(payload);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, [path, query]);
+    await fetchData(true);
+  }, [fetchData]);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    if (previousUrl.current !== url) {
+      previousUrl.current = url;
+      const cached = peekJson<T>(url);
+      setState({
+        data: cached?.data ?? null,
+        error: null,
+        loading: !cached,
+      });
+    }
+    void fetchData(false);
+  }, [url, fetchData]);
 
-  return { data, error, loading, reload };
+  return { ...state, reload };
 }

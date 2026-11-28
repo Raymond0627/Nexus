@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
+from nexus.api import queries
 from nexus.api.routes import router
 from nexus.core.logging import configure_logging
 from nexus.core.safety import assert_paper_mode
@@ -28,6 +31,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         database.create_all()
+        cache_stop: threading.Event | None = None
+        cache_thread: threading.Thread | None = None
+        if settings.app.environment != "test":
+            cache_stop = threading.Event()
+
+            def warm_market_cache() -> None:
+                while not cache_stop.is_set():
+                    try:
+                        with database.session() as session:
+                            queries.market_rows(session, settings)
+                    except Exception:  # pragma: no cover - startup resilience
+                        logger.exception("Market cache warmup failed")
+                    if cache_stop.wait(60):
+                        return
+
+            cache_thread = threading.Thread(
+                target=warm_market_cache,
+                name="nexus-cache-warmup",
+                daemon=True,
+            )
+            cache_thread.start()
         scheduler: MarketScheduler | None = None
         if settings.analysis.scheduler_enabled:
             scheduler = MarketScheduler(settings, database)
@@ -41,6 +65,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if cache_stop is not None:
+                cache_stop.set()
+            if cache_thread is not None:
+                cache_thread.join(timeout=2)
             if scheduler is not None:
                 scheduler.shutdown()
             database.dispose()
@@ -67,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.include_router(router, prefix="/api")
 
     @app.get("/", include_in_schema=False)

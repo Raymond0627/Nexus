@@ -1,7 +1,9 @@
+import { Suspense } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useApi } from "../hooks/useApi";
 import type { SystemHealth } from "../types";
 import { titleCase } from "../format";
+import { preloadPage } from "../pageLoaders";
 
 const primary = [
   { to: "/", label: "Overview", end: true },
@@ -45,6 +47,9 @@ function NavSection({
             to={item.to}
             end={item.end}
             className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+            onMouseEnter={() => preloadPage(item.to)}
+            onFocus={() => preloadPage(item.to)}
+            onPointerDown={() => preloadPage(item.to)}
           >
             <span>{item.label}</span>
           </NavLink>
@@ -101,7 +106,9 @@ export function Layout() {
           </div>
         </header>
         <main className="page">
-          <Outlet />
+          <Suspense fallback={<div className="page-state">Loading page…</div>}>
+            <Outlet />
+          </Suspense>
         </main>
         <footer className="page-footer">
           NEXUS Crypto AI · Research and simulation only · Not financial advice

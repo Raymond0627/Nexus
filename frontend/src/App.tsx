@@ -1,18 +1,21 @@
+import { lazy } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
-import { Overview } from "./pages/Overview";
-import { Markets } from "./pages/Markets";
-import { AssetDetail } from "./pages/AssetDetail";
-import { Intelligence } from "./pages/Intelligence";
-import { Newsroom } from "./pages/Newsroom";
-import { Predictions } from "./pages/Predictions";
-import { PaperTrading } from "./pages/PaperTrading";
-import { Portfolio } from "./pages/Portfolio";
-import { Backtesting } from "./pages/Backtesting";
-import { ModelLab } from "./pages/ModelLab";
-import { Research } from "./pages/Research";
-import { SystemHealth } from "./pages/SystemHealth";
 import { Placeholder } from "./pages/Placeholder";
+import { pageLoaders } from "./pageLoaders";
+
+const Overview = lazy(pageLoaders.overview);
+const Markets = lazy(pageLoaders.markets);
+const AssetDetail = lazy(pageLoaders.assetDetail);
+const Intelligence = lazy(pageLoaders.intelligence);
+const Predictions = lazy(pageLoaders.predictions);
+const Newsroom = lazy(pageLoaders.newsroom);
+const PaperTrading = lazy(pageLoaders.paper);
+const Portfolio = lazy(pageLoaders.portfolio);
+const Backtesting = lazy(pageLoaders.backtesting);
+const ModelLab = lazy(pageLoaders.modelLab);
+const Research = lazy(pageLoaders.research);
+const SystemHealth = lazy(pageLoaders.health);
 
 export default function App() {
   return (
@@ -33,7 +36,13 @@ export default function App() {
           <Route path="/model-lab" element={<ModelLab />} />
           <Route
             path="*"
-            element={<Placeholder title="Not found" phase="NEXUS" detail="The requested workspace page does not exist." />}
+            element={
+              <Placeholder
+                title="Not found"
+                phase="NEXUS"
+                detail="The requested workspace page does not exist."
+              />
+            }
           />
         </Route>
       </Routes>

@@ -40,6 +40,8 @@ from nexus.core.settings import Settings, get_secrets
 from nexus.execution import paper as paper_engine
 from nexus.execution.paper import PaperError
 from nexus.intelligence import signals as signal_engine
+from nexus.quant.model import latest_predictions
+from nexus.reporting.daily import render_daily_report
 from nexus.storage.repositories import add_event, get_asset
 
 router = APIRouter()
@@ -284,8 +286,6 @@ def get_macro_intelligence(
 
 @router.get("/intelligence/predictions", response_model=PredictionsResponse)
 def get_predictions(request: Request) -> dict:
-    from nexus.quant.model import latest_predictions
-
     result = latest_predictions(request.app.state.database)
     return {
         "as_of": queries.as_of(),
@@ -408,8 +408,6 @@ def create_order_from_signal(
 
 @router.get("/research/preview", response_model=ResearchPreviewResponse)
 def get_research_preview(request: Request) -> dict:
-    from nexus.reporting.daily import render_daily_report
-
     settings = get_settings_from_app(request)
     path, markdown = render_daily_report(settings, request.app.state.database)
     secrets = get_secrets()
