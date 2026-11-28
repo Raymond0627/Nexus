@@ -20,6 +20,7 @@ from nexus.execution.strategies import (
     BOT_TIMEFRAMES,
     STRATEGIES,
     TICK_HOLD_SECONDS,
+    TICK_MAX_POSITIONS,
     TICK_STOP_PCT,
     TIMEFRAME_HOLD_MINUTES,
     evaluate_strategy,
@@ -62,7 +63,7 @@ def _orderbook_imbalance(settings: Settings, symbol: str) -> float | None:
             f"{settings.futures.mark_base_url.rstrip('/')}/fapi/v1/depth",
             params={"symbol": symbol.replace("/", ""), "limit": 20},
             headers={"User-Agent": "nexus-crypto-ai/0.1.0 (paper bots)"},
-            timeout=2.5,
+            timeout=0.8,
         )
         response.raise_for_status()
         payload = response.json()
@@ -442,7 +443,8 @@ def _open_position(
         price = quote.mark_price
     if price is None or price <= 0:
         return None
-    imbalance = _orderbook_imbalance(settings, signal["symbol"])
+    is_tick = account.timeframe == "1s"
+    imbalance = None if is_tick else _orderbook_imbalance(settings, signal["symbol"])
     if imbalance is not None:
         if signal["side"] == "long" and imbalance < -0.35:
             return None
@@ -450,7 +452,6 @@ def _open_position(
             return None
     signal["orderbook_imbalance"] = imbalance
     equity = float(state["equity"])
-    is_tick = account.timeframe == "1s"
     risk_pct = 0.05 if is_tick else settings.bots.risk_per_trade_pct
     risk_budget = equity * risk_pct / 100
     notional = min(
@@ -784,8 +785,13 @@ def run_bots(
                 )
                 if account.last_entry_minute != entry_key:
                     opened_here = 0
+                    entry_limit = (
+                        1 if account.timeframe == "1s" else settings.bots.max_new_per_cycle
+                    )
                     for candidate in candidates:
-                        if opened_here >= settings.bots.max_new_per_cycle:
+                        if opened_here >= entry_limit:
+                            break
+                        if account.timeframe == "1s" and len(open_symbols) >= TICK_MAX_POSITIONS:
                             break
                         if (
                             candidate["symbol"] in open_symbols

@@ -72,6 +72,7 @@ TIMEFRAME_HOLD_MINUTES = {
 }
 TICK_STOP_PCT = 0.0015
 TICK_HOLD_SECONDS = 30
+TICK_MAX_POSITIONS = 3
 
 
 def normalize_strategy_key(key: str) -> str:
