@@ -149,7 +149,7 @@ export function BotLab() {
         <section className="card backtest-card">
           <div className="card-heading">
             <div>
-              <div className="eyebrow">PRE-START BACKTEST · OUT OF SAMPLE</div>
+              <div className="eyebrow">PRE-START REPLAY · MODEL HOLDOUT</div>
               <h2>Holdout comparison</h2>
             </div>
             <StatusBadge label={`${backtest.data.bars ?? 0} 1m bars`} tone="teal" />
@@ -208,6 +208,11 @@ export function BotLab() {
             Models A and B are long-biased: pure 1m technical/news shorts were negative after
             fees in the holdout. Model C is the long/short model and was profitable on both
             sides. {backtest.data.live_only?.join(" · ")}
+          </p>
+          <p className="footnote">
+            The model never trained on these dates, but the strategy thresholds were selected on
+            this window. Treat this as a screening test; the live seven-day paper run is the real
+            check.
           </p>
           <p className="footnote">{backtest.data.disclaimer}</p>
         </section>

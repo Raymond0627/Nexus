@@ -716,8 +716,9 @@ def run_bot_backtest(
             "BTC/ETH on-chain activity veto (limited coverage)",
         ],
         "disclaimer": (
-            "Out-of-sample historical simulation on the directional model's holdout. "
-            "Past paper results do not guarantee future profit."
+            "Model holdout replay. The 3-class model never trained on these dates, but the "
+            "strategy thresholds were selected on this window. Treat this as a screening test; "
+            "the live seven-day paper run is the real check. Past results do not guarantee profit."
         ),
     }
     output = settings.resolve_path("data/bot_backtest.json")

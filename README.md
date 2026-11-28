@@ -120,7 +120,7 @@ Open `/bots` in the dashboard. Each model has its own $10,000 paper account,
 1m entries, 5–30 minute holds, 0.25% risk per trade, and 3x default leverage
 (30x maximum). Bots are created **stopped**; press **Start bot** to enable one.
 
-| Model | Inputs | Holdout result (Nov 23–28, 2026) |
+| Model | Inputs | Holdout replay (Nov 23–28, 2026) |
 |---|---|---|
 | Momentum Rules | Technical, derivatives, breadth, live depth | +3.21%, 47.5% win rate, PF 1.34 |
 | Event & Sentiment | Technical, news, AI news, derivatives, macro | +0.63%, 40.9% win rate, PF 1.28 |
@@ -129,8 +129,10 @@ Open `/bots` in the dashboard. Each model has its own $10,000 paper account,
 The pure 1m technical/news short side was negative after fees in the holdout,
 so Momentum and Event & Sentiment are long-biased. Ensemble ML trades both
 sides and was profitable on both. Order-book depth and BTC/ETH on-chain
-activity are live-only vetoes, not backtest features. Past paper results do not
-guarantee future profit.
+activity are live-only vetoes, not backtest features. The model never trained
+on these dates, but the strategy thresholds were selected on this window; treat
+the replay as a screening test and the live paper run as the real check. Past
+paper results do not guarantee future profit.
 
 ## Run the app
 
