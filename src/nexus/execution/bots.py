@@ -16,7 +16,11 @@ from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.api import queries
 from nexus.core.settings import Settings
 from nexus.execution.futures_paper import _liquidation_price
-from nexus.execution.strategies import STRATEGIES, evaluate_strategy
+from nexus.execution.strategies import (
+    STRATEGIES,
+    evaluate_strategy,
+    normalize_strategy_key,
+)
 from nexus.intelligence.signals import _derivatives_score, _news_scores
 from nexus.quant.model import latest_directional_predictions
 from nexus.storage.db import Database
@@ -34,9 +38,9 @@ from nexus.storage.models import (
 logger = logging.getLogger(__name__)
 
 BOT_DEFS = [
-    ("momentum", "Momentum Rules", "rule_momentum"),
-    ("sentiment", "Event & Sentiment", "event_sentiment"),
-    ("ensemble", "Ensemble ML", "ensemble_ml"),
+    ("momentum", "Momentum Rules", "momentum"),
+    ("sentiment", "Event & Sentiment", "sentiment"),
+    ("ensemble", "Ensemble ML", "ensemble"),
 ]
 
 _ORDERBOOK_CACHE: dict[str, tuple[float, float | None]] = {}
@@ -78,6 +82,7 @@ def ensure_bots(settings: Settings, database: Database) -> list[BotAccount]:
         )
         for key, name, strategy in BOT_DEFS:
             if key in existing:
+                existing[key].strategy = strategy
                 if key == "ensemble" and latest_model:
                     existing[key].model_version = latest_model
                 continue
@@ -325,7 +330,7 @@ def _signal_for(
     if spread is not None and float(spread) > settings.bots.max_spread_bps:
         return None
     atr_pct = row.get("atr_pct") or 0.01
-    params = STRATEGIES[key]
+    params = STRATEGIES[normalize_strategy_key(key)]
     stop_distance = max(
         params.min_stop_pct,
         min(params.max_stop_pct, float(atr_pct) * params.stop_atr_multiple),
@@ -419,7 +424,7 @@ def _open_position(
         if signal["side"] == "long"
         else fill * (1 + signal["stop_distance"])
     )
-    strategy = STRATEGIES.get(account.strategy)
+    strategy = STRATEGIES.get(normalize_strategy_key(account.strategy))
     tp_multiple = strategy.tp_multiple if strategy else 1.5
     time_stop_minutes = strategy.time_stop_minutes if strategy else settings.bots.time_stop_minutes
     take_profit = (
@@ -664,6 +669,8 @@ def run_bots(
                     ).all()
                 )
                 candidates = strategy_signals(account.strategy, snapshot, settings)
+                account.last_scan_at = datetime.now(UTC)
+                account.last_signal_count = len(candidates)
                 # Opposite signal exits
                 for position in list(state["positions"]):
                     candidate = next(
@@ -734,6 +741,13 @@ def _bot_detail(
 ) -> dict[str, Any]:
     state = _account_state(session, settings, feed, account)
     stats = _trade_stats(session, account.id)
+    market_rows = queries.futures_market_rows(session, settings)
+    best_row = max(
+        (row for row in market_rows if row.get("technical_score") is not None),
+        key=lambda row: float(row["technical_score"]),
+        default=None,
+    )
+    params = STRATEGIES[normalize_strategy_key(account.strategy)]
     snapshots = list(
         session.scalars(
             select(BotSnapshot)
@@ -768,6 +782,19 @@ def _bot_detail(
         "strategy": account.strategy,
         "model_version": account.model_version,
         "enabled": account.enabled,
+        "last_scan_at": account.last_scan_at.isoformat() if account.last_scan_at else None,
+        "last_signal_count": account.last_signal_count,
+        "best_technical": (
+            {
+                "symbol": best_row["symbol"],
+                "score": round(float(best_row["technical_score"]), 4),
+                "required": params.min_technical_long,
+                "entry_threshold": params.entry_threshold,
+            }
+            if best_row is not None
+            else None
+        ),
+        "required_probability_long": params.min_probability_long,
         "starting_balance": account.starting_balance,
         "equity": state["equity"],
         "cash": state["cash"],

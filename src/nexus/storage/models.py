@@ -511,6 +511,8 @@ class BotAccount(Base):
     day_date: Mapped[str] = mapped_column(String(10), default="")
     day_start_equity: Mapped[float] = mapped_column(Float, default=0.0)
     last_entry_minute: Mapped[str] = mapped_column(String(12), default="")
+    last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_signal_count: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True

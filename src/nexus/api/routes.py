@@ -61,7 +61,7 @@ from nexus.execution import paper as paper_engine
 from nexus.execution.bot_backtest import latest_bot_backtest
 from nexus.execution.futures_paper import FuturesPaperError
 from nexus.execution.paper import PaperError
-from nexus.execution.strategies import STRATEGIES
+from nexus.execution.strategies import STRATEGIES, normalize_strategy_key
 from nexus.intelligence import futures_signals as futures_signal_engine
 from nexus.intelligence import signals as signal_engine
 from nexus.quant.model import latest_directional_predictions, latest_predictions
@@ -1048,7 +1048,7 @@ def get_bot_signals(
     equity = float(detail["equity"])
     leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
     risk_budget = equity * settings.bots.risk_per_trade_pct / 100.0
-    strategy = STRATEGIES[key]
+    strategy = STRATEGIES[normalize_strategy_key(key)]
     rows: list[dict] = []
     for candidate in candidates:
         price = candidate.get("price")

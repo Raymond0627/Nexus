@@ -701,6 +701,10 @@ class BotSummary(BaseModel):
     strategy: str
     model_version: str | None
     enabled: bool
+    last_scan_at: str | None = None
+    last_signal_count: int = 0
+    best_technical: dict | None = None
+    required_probability_long: float = 0.0
     starting_balance: float
     equity: float
     cash: float

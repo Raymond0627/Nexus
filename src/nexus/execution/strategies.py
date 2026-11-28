@@ -56,6 +56,16 @@ STRATEGIES: dict[str, StrategyParams] = {
     ),
 }
 
+STRATEGY_ALIASES = {
+    "rule_momentum": "momentum",
+    "event_sentiment": "sentiment",
+    "ensemble_ml": "ensemble",
+}
+
+
+def normalize_strategy_key(key: str) -> str:
+    return STRATEGY_ALIASES.get(key, key)
+
 
 def evaluate_strategy(
     key: str,
@@ -70,7 +80,7 @@ def evaluate_strategy(
     p_short: float = 0.0,
     trend_regime: str = "unknown",
 ) -> dict[str, Any] | None:
-    params = STRATEGIES[key]
+    params = STRATEGIES[normalize_strategy_key(key)]
     sign = 1.0 if technical > 0 else -1.0
     if sign > 0 and technical < params.min_technical_long:
         return None

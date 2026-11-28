@@ -764,6 +764,20 @@ export function FuturesPaper() {
                   <span>DD <strong className="negative">{formatPercent(bot.max_drawdown_pct)}</strong></span>
                   <span>Trades <strong>{bot.trades}</strong></span>
                 </div>
+                <div className="muted table-note">
+                  Last scan {formatTime(bot.last_scan_at)} · {bot.last_signal_count} qualifying
+                  {bot.enabled && bot.last_signal_count === 0 ? " · waiting for an A+ setup" : ""}
+                </div>
+                {bot.enabled && bot.last_signal_count === 0 && bot.best_technical ? (
+                  <div className="muted table-note">
+                    Best tech {bot.best_technical.symbol} {bot.best_technical.score.toFixed(2)} / needs{" "}
+                    {bot.best_technical.required.toFixed(2)} · score ≥{" "}
+                    {bot.best_technical.entry_threshold.toFixed(2)}
+                    {bot.required_probability_long > 0
+                      ? ` · model P(long) ≥ ${bot.required_probability_long.toFixed(2)}`
+                      : ""}
+                  </div>
+                ) : null}
                 {bot.open_positions.length ? (
                   <div className="table-wrap">
                     <table>

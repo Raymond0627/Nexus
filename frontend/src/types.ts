@@ -687,6 +687,10 @@ export interface BotSummary {
   strategy: string;
   model_version: string | null;
   enabled: boolean;
+  last_scan_at: string | null;
+  last_signal_count: number;
+  best_technical: { symbol: string; score: number; required: number; entry_threshold: number } | null;
+  required_probability_long: number;
   starting_balance: number;
   equity: number;
   cash: number;
