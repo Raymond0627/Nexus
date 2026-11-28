@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
+from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.api import queries
 from nexus.api.routes import router
 from nexus.core.logging import configure_logging
@@ -27,6 +28,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     assert_paper_mode(settings)
     settings.ensure_directories()
     database = Database(settings.database_url)
+    futures_marks = (
+        FuturesMarkFeed(
+            base_url=settings.futures.mark_base_url,
+            symbols=settings.futures.symbols,
+            refresh_seconds=settings.futures.mark_refresh_seconds,
+        )
+        if settings.futures.enabled
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -41,6 +51,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     try:
                         with database.session() as session:
                             queries.market_rows(session, settings)
+                            if settings.futures.enabled:
+                                queries.futures_market_rows(session, settings)
                     except Exception:  # pragma: no cover - startup resilience
                         logger.exception("Market cache warmup failed")
                     if cache_stop.wait(60):
@@ -53,10 +65,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             cache_thread.start()
         scheduler: MarketScheduler | None = None
+        if futures_marks is not None and settings.app.environment != "test":
+            futures_marks.start()
         if settings.analysis.scheduler_enabled:
-            scheduler = MarketScheduler(settings, database)
+            scheduler = MarketScheduler(settings, database, futures_marks=futures_marks)
             scheduler.start()
         app.state.scheduler = scheduler
+        app.state.futures_marks = futures_marks
         logger.info(
             "%s starting (paper mode, %s)",
             settings.app.name,
@@ -71,6 +86,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 cache_thread.join(timeout=2)
             if scheduler is not None:
                 scheduler.shutdown()
+            if futures_marks is not None:
+                futures_marks.stop()
+                futures_marks.close()
             database.dispose()
             logger.info("NEXUS API stopped")
 
@@ -83,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.database = database
     app.state.scheduler = None
+    app.state.futures_marks = futures_marks
 
     app.add_middleware(
         CORSMiddleware,

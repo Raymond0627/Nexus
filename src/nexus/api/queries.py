@@ -226,19 +226,67 @@ def market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
     return copy.deepcopy(rows)
 
 
-def _compute_market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
-    """Compute the latest technical snapshot for every active asset."""
-    assets = get_assets(session)
+def futures_market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
+    """Technical rows for the paper-futures watchlist on the fast timeframe."""
+    if not settings.futures.enabled:
+        return []
+    symbols = set(settings.futures.symbols) or None
+    key = (
+        f"futures|{session.get_bind().url}|{settings.futures.timeframe}|"
+        f"{','.join(sorted(symbols)) if symbols else 'ALL'}"
+    )
+    if settings.app.environment == "test":
+        return _compute_market_rows(
+            session,
+            settings,
+            timeframe=settings.futures.timeframe,
+            symbols=symbols,
+        )
+    now = time.monotonic()
+    with _MARKET_ROWS_LOCK:
+        cached = _MARKET_ROWS_CACHE.get(key)
+        if cached is not None and cached[0] > now:
+            return copy.deepcopy(cached[1])
+    rows = _compute_market_rows(
+        session,
+        settings,
+        timeframe=settings.futures.timeframe,
+        symbols=symbols,
+    )
+    with _MARKET_ROWS_LOCK:
+        _MARKET_ROWS_CACHE[key] = (now + 25.0, rows)
+    return copy.deepcopy(rows)
+
+
+def _compute_market_rows(
+    session: Session,
+    settings: Settings,
+    *,
+    timeframe: str | None = None,
+    symbols: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Compute the latest technical snapshot for active assets."""
+    assets = [asset for asset in get_assets(session) if symbols is None or asset.symbol in symbols]
     snapshots = latest_snapshots(session)
     rows: list[dict[str, Any]] = []
+    requested_timeframe = timeframe or settings.analysis.base_timeframe
 
     for asset in assets:
         frame = load_candles(
             session,
             asset.symbol,
-            settings.analysis.base_timeframe,
+            requested_timeframe,
             limit=MARKET_ROWS_CANDLE_WINDOW,
         )
+        actual_timeframe = requested_timeframe
+        if frame.empty and requested_timeframe != settings.analysis.base_timeframe:
+            frame = load_candles(
+                session,
+                asset.symbol,
+                settings.analysis.base_timeframe,
+                limit=MARKET_ROWS_CANDLE_WINDOW,
+            )
+            actual_timeframe = settings.analysis.base_timeframe
         features = (
             compute_features(frame, settings.analysis.base_timeframe) if not frame.empty else frame
         )
@@ -265,6 +313,7 @@ def _compute_market_rows(session: Session, settings: Settings) -> list[dict[str,
                 "rank": asset.rank,
                 "exchange": asset.exchange,
                 "liquidity_status": asset.liquidity_status,
+                "timeframe": actual_timeframe,
                 "price": price,
                 "change_24h_pct": change,
                 "quote_volume": volume,

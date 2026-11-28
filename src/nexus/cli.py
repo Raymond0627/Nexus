@@ -151,6 +151,40 @@ def command_download(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def command_futures_data(settings: Settings, args: argparse.Namespace) -> int:
+    """Download the fast candles used by the paper-futures watchlist."""
+    database = _database(settings)
+    universe = _resolve_universe(settings, None)
+    wanted = set(settings.futures.symbols)
+    if wanted:
+        universe = [asset for asset in universe if asset.symbol in wanted]
+    if not universe:
+        print("No futures watchlist assets found in the universe.", file=sys.stderr)
+        database.dispose()
+        return 2
+    timeframes = args.timeframes or [settings.futures.timeframe]
+    reports = []
+    with _client(settings) as client:
+        for asset in universe:
+            reports.extend(
+                download_asset_candles(
+                    client,
+                    settings,
+                    database,
+                    asset,
+                    timeframes,
+                    days=args.days,
+                )
+            )
+    database.dispose()
+    clean = sum(1 for report in reports if report.is_clean)
+    print(
+        f"Downloaded {len(reports)} futures asset/timeframe series "
+        f"({clean} clean, {len(reports) - clean} flagged) for {len(universe)} assets."
+    )
+    return 0
+
+
 def feature_path(settings: Settings, symbol: str, timeframe: str) -> Path:
     safe = symbol.replace("/", "_").replace(":", "_")
     return settings.parquet_dir / "features" / safe / f"{timeframe}.parquet"
@@ -467,6 +501,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only download assets with at least one missing timeframe",
     )
 
+    futures_data = sub.add_parser(
+        "futures-data",
+        help="Download the 5m candles used by the paper-futures watchlist",
+    )
+    futures_data.add_argument("--days", type=int, default=7)
+    futures_data.add_argument("--timeframes", nargs="+", default=None)
+
     features = sub.add_parser("features", help="Compute technical features to Parquet")
     features.add_argument("--timeframes", nargs="+", default=None)
     features.add_argument("--limit", type=int, default=None)
@@ -494,6 +535,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "init-db": command_init_db,
         "refresh-universe": command_refresh_universe,
         "download": command_download,
+        "futures-data": command_futures_data,
         "features": command_features,
         "health": command_health,
         "snapshots": command_snapshots,

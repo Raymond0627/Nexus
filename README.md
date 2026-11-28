@@ -23,7 +23,7 @@ enforced by the application. Nothing here is financial advice.**
 | 9 — AI router + Obsidian research memory | Router, event notes, daily report implemented; local `.env` keys configured |
 | 10 — Prediction model | Done: triple-barrier + XGBoost, walk-forward, calibration, event study |
 | 11 — Signal + risk engine | Done: aggregation, no-trade state, sizing, exposure, correlation, kill switch |
-| 12 — Paper execution | Done: manual approvals, fills, fees/slippage, positions, ledger |
+| 12 — Paper execution | Done: spot + perpetual-futures paper, manual/auto approval, fees, funding, liquidation |
 | 13 — Dashboard completion | Done: predictions, model lab, backtesting, paper, portfolio, research |
 | 14 — QA and integration | Done: tests, Ruff, build, API contract checks |
 | 15 — Seven-day paper observation | Pending; requires a real, continuous seven-day run |
@@ -68,6 +68,7 @@ public market data works without any key.
 .\.venv\Scripts\python.exe -m nexus.cli onchain
 .\.venv\Scripts\python.exe -m nexus.cli derivatives
 .\.venv\Scripts\python.exe -m nexus.cli macro
+.\.venv\Scripts\python.exe -m nexus.cli futures-data --days 7
 .\.venv\Scripts\python.exe -m nexus.cli train --horizon 8 --threshold 0.55
 .\.venv\Scripts\python.exe -m nexus.cli signals --limit 12
 .\.venv\Scripts\python.exe -m nexus.cli risk
@@ -169,6 +170,8 @@ The React dashboard is a clean, light-first workstation:
   AI interpretation, uncertainties, credibility, provenance.
 - **Paper Trading** — manual approval queue, signal queue, simulated fills,
   open positions, check-stops action, and order log.
+- **Futures Paper** — 1m scalping signals, long/short ticket, 1–30x leverage,
+  auto-paper tickbox, mark-price fills, funding, liquidation, and positions.
 - **Portfolio & Risk** — risk gates, configured limits, kill switch, equity
   curve, open exposure, and unrealized P&L.
 - **Backtesting** — holdout event study, costs, win rate, drawdown, trade list,
@@ -231,6 +234,16 @@ The production build cold-loads the overview shell in about 100 ms.
 | `POST /api/paper/orders/from-signal` | Size a tradeable signal into a pending order |
 | `POST /api/paper/positions/{id}/close` | Close an open paper position |
 | `POST /api/paper/check-stops` | Evaluate and close positions below their stop |
+| `GET /api/futures/market` | Fast futures mark prices and funding |
+| `GET /api/futures/account` | Futures equity, margin, positions, and ledger |
+| `GET /api/futures/risk` | Futures-specific risk gates and limits |
+| `GET /api/futures/signals` | 1m long/short bias and suggested margin/stop/TP |
+| `POST /api/futures/orders` | Queue a paper futures order |
+| `POST /api/futures/orders/quick` | Auto-paper fill without a second approval |
+| `POST /api/futures/orders/{id}/approve` | Fill a pending futures order |
+| `POST /api/futures/orders/{id}/reject` | Reject a pending futures order |
+| `POST /api/futures/positions/{id}/close` | Close a futures position |
+| `POST /api/futures/check-stops` | Evaluate futures stops, TP, and liquidation |
 | `GET /api/research/preview` | Render the daily Obsidian note without writing |
 | `GET /api/observation/status` | Seven-day Phase 15 observation tracker |
 | `GET /api/system/events` | Recent pipeline events |
@@ -312,7 +325,37 @@ Correlation is not causation.
 - The scheduler checks stops and records an equity point every five minutes.
 - No exchange credentials, withdrawal permissions, or live order calls exist.
 
-## Obsidian research memory
+## Paper futures scalping
+
+A separate paper perpetual-futures account is available at **Futures Paper**:
+
+- Long and short positions, isolated margin, 1–30x leverage.
+- Public Binance USD-M mark prices refreshed every 2 seconds.
+- 1-minute candles refreshed every 30 seconds for the whole active universe.
+- Market fills with taker fees and configured slippage.
+- Funding estimated from the current funding rate and 8-hour periods held.
+- Maintenance margin, liquidation price, TP/SL, and automatic protective exits.
+- Manual queue/approve plus an **Auto-paper** tickbox for immediate paper fills.
+- Risk gates: kill switch, daily loss, position cap, margin cap, notional cap,
+  duplicate symbol, and a required stop at 10x or higher.
+- All 44 active assets are scanned; only assets with a live futures mark can
+  produce a tradeable futures signal.
+
+Commands:
+
+```powershell
+.\.venv\Scripts\python.exe -m nexus.cli futures-data --days 7
+.\.venv\Scripts\python.exe -m nexus.cli signals
+```
+
+`futures-data` downloads 1m candles for the active universe. The scheduler keeps
+the newest 1m candles current while the API is running.
+
+This is a **1-minute paper scalping sandbox**, not HFT. It uses public mark prices,
+not the live order book, and does not model queue position, maker rebates, or
+exchange latency. Funding and liquidation are conservative approximations.
+
+
 
 - Event notes: `02-News-Events/<date>/<date>-<slug>.md`, with frontmatter,
   verified facts, interpretation, affected assets, uncertainties, source, and
@@ -407,8 +450,11 @@ src/nexus/
   storage/                 models, database, repositories
   intelligence/technical/  indicators, features, regimes
   intelligence/signals.py  cross-engine aggregation and risk gates
+  intelligence/futures_signals.py  1m long/short scalping bias
   quant/                   dataset labels, XGBoost, backtest, registry
-  execution/paper.py       approvals, fills, positions, stops, ledger
+  execution/paper.py       spot approvals, fills, positions, stops, ledger
+  execution/futures_paper.py  longs/shorts, leverage, funding, liquidation
+  adapters/derivatives/marks.py  fast public mark/funding feed
   reporting/               Obsidian event notes and daily report
   ai/                      OpenCode Go/DeepSeek clients, router, prompts
   api/                     FastAPI app, routes, schemas, queries
@@ -425,12 +471,13 @@ scripts/                   Windows launchers
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current suite: **52 passed**. It covers settings/safety, universe filtering,
+Current suite: **56 passed**. It covers settings/safety, universe filtering,
 candle validation, indicators and causality, feature regressions,
 multi-timeframe no-look-ahead, news RSS/dedupe/clustering/taxonomy, derivatives
 and on-chain/macro adapters, API contracts, paper-order lifecycle, rejection,
 kill switch, signal aggregation, triple-barrier labels, the cost-aware event
-study, the daily Obsidian report, and mocked AI/Obsidian clients.
+study, the daily Obsidian report, paper-futures long/short execution, leverage
+caps, mark-feed parsing, auto-paper, and mocked AI/Obsidian clients.
 
 Latest model run: holdout ROC AUC ≈ 0.595, Brier ≈ 0.201. The event study is
 reported with its limitations; it is not a promise of returns.
@@ -439,6 +486,13 @@ reported with its limitations; it is not a promise of returns.
 
 - Phase 7 social is not implemented; free Reddit RSS is currently rate-limited
   and no paid social API is allowed.
+- Paper futures use 1-minute bars and public mark prices, not the live order
+  book. Queue position, exchange latency, maker rebates, and partial fills are
+  not modelled. It is a scalping sandbox, not HFT.
+- Futures funding and liquidation are conservative approximations. Leverage up
+  to 30x is available in paper only and can lose the isolated margin quickly.
+- Only assets with a live Binance USD-M mark can produce tradeable futures
+  signals. Spot-only universe assets are excluded from execution.
 - The prediction holdout AUC is modest (≈0.60). The model is a research baseline,
   not an edge. The event study is optimistic because cross-asset trades can
   overlap and funding/impact are not modelled.

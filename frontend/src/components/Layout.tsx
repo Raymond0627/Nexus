@@ -14,7 +14,8 @@ const primary = [
 ];
 
 const trading = [
-  { to: "/paper", label: "Paper Trading" },
+  { to: "/futures", label: "Futures Paper" },
+  { to: "/paper", label: "Spot Paper" },
   { to: "/portfolio", label: "Portfolio & Risk" },
   { to: "/backtesting", label: "Backtesting" },
 ];

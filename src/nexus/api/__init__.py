@@ -1,5 +1,5 @@
-"""API package."""
+"""API package.
 
-from nexus.api.app import create_app
-
-__all__ = ["create_app"]
+Import the application factory explicitly from :mod:`nexus.api.app` so that
+query modules can be imported without creating a circular app/route import.
+"""

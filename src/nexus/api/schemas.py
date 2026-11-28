@@ -462,3 +462,142 @@ class MetaResponse(BaseModel):
     feature_version: str
     docs: str = "/docs"
     dashboard: str = Field(default="http://127.0.0.1:5173")
+
+
+class FuturesMarketQuote(BaseModel):
+    symbol: str
+    mark_price: float
+    index_price: float
+    funding_rate: float
+    next_funding_time: str | None = None
+    updated_at: str
+    age_seconds: float
+
+
+class FuturesMarketResponse(BaseModel):
+    as_of: str
+    count: int
+    quotes: list[FuturesMarketQuote]
+
+
+class FuturesOrderRequest(BaseModel):
+    symbol: str
+    side: str
+    margin: float = Field(gt=0)
+    leverage: float = Field(default=3.0, ge=1, le=30)
+    stop_price: float | None = None
+    take_profit_price: float | None = None
+
+
+class FuturesOrderRow(BaseModel):
+    id: int
+    symbol: str
+    side: str
+    margin: float
+    leverage: float
+    notional: float
+    status: str
+    requested_price: float
+    fill_price: float | None = None
+    stop_price: float | None = None
+    take_profit_price: float | None = None
+    fee: float = 0.0
+    created_at: str
+    rejection_reason: str | None = None
+
+
+class FuturesPositionRow(BaseModel):
+    id: int
+    symbol: str
+    side: str
+    quantity: float
+    entry_price: float
+    mark_price: float
+    notional: float
+    margin: float
+    leverage: float
+    liquidation_price: float
+    stop_price: float | None = None
+    take_profit_price: float | None = None
+    unrealized_pnl: float
+    roe_pct: float
+    maintenance_margin: float
+    margin_ratio_pct: float
+    funding_accrued: float
+    liquidation_distance_pct: float
+    mark_updated_at: str | None = None
+    entry_time: str
+
+
+class FuturesAccountResponse(BaseModel):
+    cash: float
+    equity: float
+    available_margin: float
+    margin_used: float
+    unrealized_pnl: float
+    realized_pnl: float
+    fees_paid: float
+    funding_paid: float
+    today_pnl_pct: float
+    max_drawdown_pct: float
+    open_positions: int
+    max_positions: int
+    starting_balance: float
+    max_leverage: float
+    default_leverage: float
+    taker_fee_pct: float
+    daily_loss_limit_pct: float
+    positions: list[FuturesPositionRow]
+    orders: list[FuturesOrderRow]
+    equity_curve: list[dict]
+
+
+class FuturesActionResponse(BaseModel):
+    ok: bool
+    message: str
+    account: FuturesAccountResponse
+
+
+class FuturesSignalRow(BaseModel):
+    symbol: str
+    base: str
+    timeframe: str
+    price: float
+    side: str
+    composite: float
+    conviction: float
+    technical_score: float | None = None
+    prediction_probability: float | None = None
+    news_score: float | None = None
+    derivatives_score: float | None = None
+    macro_regime: str
+    margin: float
+    leverage: float
+    notional: float
+    stop_price: float
+    take_profit_price: float
+    stop_distance_pct: float
+    reasons: list[str]
+    blockers: list[str]
+    tradeable: bool
+
+
+class FuturesSignalsResponse(BaseModel):
+    as_of: str
+    timeframe: str
+    count: int
+    long_count: int
+    short_count: int
+    tradeable_count: int
+    checks: list[RiskCheck]
+    account: dict
+    rows: list[FuturesSignalRow]
+
+
+class FuturesRiskResponse(BaseModel):
+    as_of: str
+    kill_switch_active: bool
+    checks: list[RiskCheck]
+    account: dict
+    open_symbols: list[str]
+    limits: dict

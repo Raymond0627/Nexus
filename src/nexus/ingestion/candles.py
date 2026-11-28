@@ -17,7 +17,7 @@ from nexus.adapters.exchanges.binance import (
 from nexus.core.settings import Settings
 from nexus.ingestion.universe import UniverseAsset
 from nexus.storage.db import Database
-from nexus.storage.repositories import add_event, replace_candles
+from nexus.storage.repositories import add_event, get_assets, replace_candles, upsert_candles
 
 logger = logging.getLogger(__name__)
 
@@ -243,3 +243,45 @@ def download_universe_candles(
             )
         )
     return reports
+
+
+def refresh_recent_candles(
+    settings: Settings,
+    database: Database,
+    *,
+    timeframe: str = "1m",
+    limit: int = 4,
+    symbols: set[str] | None = None,
+) -> dict[str, int]:
+    """Fetch and upsert the newest candles without replacing full history."""
+    end = datetime.now(UTC)
+    start = end - interval_to_timedelta(timeframe) * (limit + 2)
+    updated = 0
+    failed = 0
+    with BinancePublicClient(
+        settings.providers.binance_base_url,
+        timeout=settings.providers.request_timeout_seconds,
+        max_retries=settings.providers.max_retries,
+        min_interval_seconds=settings.providers.min_request_interval_seconds,
+    ) as client:
+        with database.session() as session:
+            assets = get_assets(session)
+        if symbols:
+            assets = [asset for asset in assets if asset.symbol in symbols]
+        for asset in assets:
+            try:
+                raw = client.download_klines(asset.exchange_symbol, timeframe, start, end)
+                cleaned = clean_candles(raw)
+                if cleaned.empty:
+                    continue
+                with database.session() as session:
+                    updated += upsert_candles(session, asset.symbol, timeframe, cleaned)
+            except Exception as exc:  # pragma: no cover - network/provider boundary
+                failed += 1
+                logger.warning(
+                    "Recent candle refresh failed for %s %s: %s",
+                    asset.symbol,
+                    timeframe,
+                    exc,
+                )
+    return {"updated": updated, "failed": failed, "assets": len(assets)}

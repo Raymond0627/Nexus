@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import numpy as np
 import pandas as pd
 import pytest
+import respx
 from fastapi.testclient import TestClient
 
 from nexus.api.app import create_app
@@ -286,3 +288,174 @@ def test_daily_report_renders(trading_settings) -> None:
     assert "## Paper portfolio" in markdown
     assert "## Risk gates" in markdown
     assert "## Prediction model" in markdown
+
+
+def test_futures_engine_long_short_and_leverage_cap(trading_app) -> None:
+    from nexus.execution import futures_paper
+    from nexus.execution.futures_paper import FuturesPaperError
+
+    settings = trading_app.state.settings
+    database = trading_app.state.database
+    with database.session() as session:
+        long_order = futures_paper.create_order(
+            session,
+            settings,
+            None,
+            symbol="BTC/USDT",
+            side="long",
+            margin=200,
+            leverage=3,
+            stop_price=90,
+            take_profit_price=120,
+        )
+        long_position = futures_paper.approve_order(session, settings, None, long_order.id)
+        assert long_position.side == "long"
+        assert long_position.leverage == 3
+        assert long_position.liquidation_price < long_position.entry_price
+        account = futures_paper.account_state(session, settings, None)
+        assert account["open_positions"] == 1
+        assert account["margin_used"] == pytest.approx(200)
+        closed = futures_paper.close_position(session, settings, None, long_position.id)
+        assert closed.status == "closed"
+        assert closed.realized_pnl != 0
+
+        short_order = futures_paper.create_order(
+            session,
+            settings,
+            None,
+            symbol="ETH/USDT",
+            side="short",
+            margin=100,
+            leverage=5,
+            stop_price=55,
+            take_profit_price=40,
+        )
+        short_position = futures_paper.approve_order(session, settings, None, short_order.id)
+        assert short_position.side == "short"
+        assert short_position.liquidation_price > short_position.entry_price
+
+        with pytest.raises(FuturesPaperError):
+            futures_paper.create_order(
+                session,
+                settings,
+                None,
+                symbol="BTC/USDT",
+                side="long",
+                margin=100,
+                leverage=31,
+            )
+
+
+def test_futures_api_manual_and_auto_paper(trading_app) -> None:
+    with TestClient(trading_app) as client:
+        market = client.get("/api/futures/market")
+        assert market.status_code == 200
+        assert market.json()["count"] == 2
+
+        signals = client.get("/api/futures/signals")
+        assert signals.status_code == 200, signals.text
+        assert signals.json()["count"] >= 1
+        assert signals.json()["timeframe"] == "1m"
+
+        created = client.post(
+            "/api/futures/orders",
+            json={
+                "symbol": "BTC/USDT",
+                "side": "long",
+                "margin": 100,
+                "leverage": 3,
+                "stop_price": 90,
+                "take_profit_price": 120,
+            },
+        )
+        assert created.status_code == 200, created.text
+        account = created.json()["account"]
+        assert account["open_positions"] == 0
+        order_id = next(order["id"] for order in account["orders"] if order["status"] == "pending")
+
+        approved = client.post(f"/api/futures/orders/{order_id}/approve")
+        assert approved.status_code == 200, approved.text
+        account = approved.json()["account"]
+        assert account["open_positions"] == 1
+        position_id = account["positions"][0]["id"]
+
+        closed = client.post(f"/api/futures/positions/{position_id}/close")
+        assert closed.status_code == 200, closed.text
+        assert closed.json()["account"]["open_positions"] == 0
+
+        quick = client.post(
+            "/api/futures/orders/quick",
+            json={
+                "symbol": "ETH/USDT",
+                "side": "short",
+                "margin": 50,
+                "leverage": 5,
+            },
+        )
+        assert quick.status_code == 200, quick.text
+        assert quick.json()["account"]["open_positions"] == 1
+
+
+@respx.mock
+def test_futures_mark_feed() -> None:
+    from nexus.adapters.derivatives.marks import FuturesMarkFeed
+
+    respx.get("https://fapi.binance.com/fapi/v1/premiumIndex").mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {
+                    "symbol": "BTCUSDT",
+                    "markPrice": "101.5",
+                    "indexPrice": "101.4",
+                    "lastFundingRate": "0.0001",
+                    "nextFundingTime": 1795848000000,
+                },
+                {
+                    "symbol": "NOPEUSDT",
+                    "markPrice": "1.0",
+                    "indexPrice": "1.0",
+                    "lastFundingRate": "0",
+                    "nextFundingTime": 1795848000000,
+                },
+            ],
+        )
+    )
+    feed = FuturesMarkFeed(symbols=[], refresh_seconds=2)
+    try:
+        assert feed.refresh_once() == 2
+        quote = feed.quote("BTC/USDT")
+        assert quote is not None
+        assert quote.mark_price == pytest.approx(101.5)
+        assert quote.funding_rate == pytest.approx(0.0001)
+    finally:
+        feed.close()
+
+
+def test_futures_requires_stop_at_high_leverage(trading_app) -> None:
+    from nexus.execution import futures_paper
+    from nexus.execution.futures_paper import FuturesPaperError
+
+    settings = trading_app.state.settings
+    with trading_app.state.database.session() as session:
+        with pytest.raises(FuturesPaperError, match="stop price is required"):
+            futures_paper.create_order(
+                session,
+                settings,
+                None,
+                symbol="BTC/USDT",
+                side="long",
+                margin=50,
+                leverage=10,
+            )
+        with pytest.raises(FuturesPaperError, match="above the liquidation"):
+            futures_paper.create_order(
+                session,
+                settings,
+                None,
+                symbol="BTC/USDT",
+                side="long",
+                margin=50,
+                leverage=10,
+                stop_price=80,
+            )

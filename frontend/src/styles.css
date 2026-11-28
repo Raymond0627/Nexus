@@ -1727,3 +1727,176 @@ tbody tr:hover {
   background: var(--accent);
   transition: width 240ms ease;
 }
+
+/* Paper futures */
+.check-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.futures-ticket-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ticket-input,
+.field .select-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+
+.ticket-input:focus,
+.field .select-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.side-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.button.side-long {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 28%, var(--line));
+}
+
+.button.side-short {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 28%, var(--line));
+}
+
+.button.side-long.active {
+  background: var(--green-soft);
+  border-color: var(--green);
+}
+
+.button.side-short.active {
+  background: var(--red-soft);
+  border-color: var(--red);
+}
+
+.estimate-box {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-soft);
+  margin-bottom: 12px;
+}
+
+.estimate-box div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.estimate-box span {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.estimate-box strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 390px;
+  overflow: auto;
+}
+
+.quote-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  text-align: left;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.quote-row:hover {
+  background: var(--surface-soft);
+}
+
+.quote-row.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.quote-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  margin-top: 1px;
+}
+
+.table-note {
+  font-size: 10px;
+  margin-top: 2px;
+  max-width: 180px;
+}
+
+@media (max-width: 900px) {
+  .futures-ticket-grid,
+  .estimate-box {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .futures-ticket-grid,
+  .estimate-box {
+    grid-template-columns: 1fr;
+  }
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.checkbox-field input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}

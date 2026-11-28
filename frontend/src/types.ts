@@ -458,3 +458,133 @@ export interface MetaResponse {
   docs: string;
   dashboard: string;
 }
+
+export interface FuturesQuote {
+  symbol: string;
+  mark_price: number;
+  index_price: number;
+  funding_rate: number;
+  next_funding_time: string | null;
+  updated_at: string;
+  age_seconds: number;
+}
+
+export interface FuturesMarketResponse {
+  as_of: string;
+  count: number;
+  quotes: FuturesQuote[];
+}
+
+export interface FuturesOrderRow {
+  id: number;
+  symbol: string;
+  side: string;
+  margin: number;
+  leverage: number;
+  notional: number;
+  status: string;
+  requested_price: number;
+  fill_price: number | null;
+  stop_price: number | null;
+  take_profit_price: number | null;
+  fee: number;
+  created_at: string;
+  rejection_reason: string | null;
+}
+
+export interface FuturesPositionRow {
+  id: number;
+  symbol: string;
+  side: string;
+  quantity: number;
+  entry_price: number;
+  mark_price: number;
+  notional: number;
+  margin: number;
+  leverage: number;
+  liquidation_price: number;
+  stop_price: number | null;
+  take_profit_price: number | null;
+  unrealized_pnl: number;
+  roe_pct: number;
+  maintenance_margin: number;
+  margin_ratio_pct: number;
+  funding_accrued: number;
+  liquidation_distance_pct: number;
+  mark_updated_at: string | null;
+  entry_time: string;
+}
+
+export interface FuturesAccount {
+  cash: number;
+  equity: number;
+  available_margin: number;
+  margin_used: number;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  fees_paid: number;
+  funding_paid: number;
+  today_pnl_pct: number;
+  max_drawdown_pct: number;
+  open_positions: number;
+  max_positions: number;
+  starting_balance: number;
+  max_leverage: number;
+  default_leverage: number;
+  taker_fee_pct: number;
+  daily_loss_limit_pct: number;
+  positions: FuturesPositionRow[];
+  orders: FuturesOrderRow[];
+  equity_curve: EquityPoint[];
+}
+
+export interface FuturesActionResponse {
+  ok: boolean;
+  message: string;
+  account: FuturesAccount;
+}
+
+export interface FuturesSignalRow {
+  symbol: string;
+  base: string;
+  timeframe: string;
+  price: number;
+  side: string;
+  composite: number;
+  conviction: number;
+  technical_score: number | null;
+  prediction_probability: number | null;
+  news_score: number | null;
+  derivatives_score: number | null;
+  macro_regime: string;
+  margin: number;
+  leverage: number;
+  notional: number;
+  stop_price: number;
+  take_profit_price: number;
+  stop_distance_pct: number;
+  reasons: string[];
+  blockers: string[];
+  tradeable: boolean;
+}
+
+export interface FuturesSignalsResponse {
+  as_of: string;
+  timeframe: string;
+  count: number;
+  long_count: number;
+  short_count: number;
+  tradeable_count: number;
+  checks: RiskCheck[];
+  account: Record<string, number | string>;
+  rows: FuturesSignalRow[];
+}
+
+export interface FuturesRiskResponse {
+  as_of: string;
+  kill_switch_active: boolean;
+  checks: RiskCheck[];
+  account: Record<string, number | string>;
+  open_symbols: string[];
+  limits: Record<string, number>;
+}

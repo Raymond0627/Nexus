@@ -153,6 +153,58 @@ def replace_candles(
     return len(records)
 
 
+def upsert_candles(
+    session: Session,
+    symbol: str,
+    timeframe: str,
+    frame: pd.DataFrame,
+    *,
+    exchange: str = "binance",
+    source: str = "binance",
+) -> int:
+    """Insert recent candles without deleting older history."""
+    if frame.empty:
+        return 0
+    clean = frame.copy()
+    clean = clean.dropna(subset=["open_time", "close_time", "open", "high", "low", "close"])
+    if clean.empty:
+        return 0
+    clean["volume"] = clean["volume"].fillna(0.0) if "volume" in clean else 0.0
+    clean["quote_volume"] = clean["quote_volume"].fillna(0.0) if "quote_volume" in clean else 0.0
+    clean["trades"] = clean["trades"].fillna(0).astype("int64") if "trades" in clean else 0
+    start = as_utc(clean["open_time"].min())
+    session.execute(
+        delete(Candle).where(
+            Candle.exchange == exchange,
+            Candle.symbol == symbol,
+            Candle.timeframe == timeframe,
+            Candle.open_time >= start,
+        )
+    )
+    records = [
+        {
+            "exchange": exchange,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "open_time": as_utc(row.open_time),
+            "close_time": as_utc(row.close_time),
+            "open": float(row.open),
+            "high": float(row.high),
+            "low": float(row.low),
+            "close": float(row.close),
+            "volume": float(row.volume),
+            "quote_volume": float(row.quote_volume),
+            "trades": int(row.trades),
+            "source": source,
+        }
+        for row in clean.itertuples(index=False)
+    ]
+    for offset in range(0, len(records), 500):
+        session.execute(insert(Candle), records[offset : offset + 500])
+    session.flush()
+    return len(records)
+
+
 def load_candles(
     session: Session,
     symbol: str,

@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
+from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.api import queries
 from nexus.api.schemas import (
     AssetDetailResponse,
     CandlesResponse,
     DerivativesResponse,
     EventRow,
+    FuturesAccountResponse,
+    FuturesActionResponse,
+    FuturesMarketResponse,
+    FuturesOrderRequest,
+    FuturesRiskResponse,
+    FuturesSignalsResponse,
     KillSwitchRequest,
     KillSwitchResponse,
     MacroResponse,
@@ -37,12 +45,21 @@ from nexus.api.schemas import (
 )
 from nexus.core.observation import observation_status
 from nexus.core.settings import Settings, get_secrets
+from nexus.execution import futures_paper
 from nexus.execution import paper as paper_engine
+from nexus.execution.futures_paper import FuturesPaperError
 from nexus.execution.paper import PaperError
+from nexus.intelligence import futures_signals as futures_signal_engine
 from nexus.intelligence import signals as signal_engine
 from nexus.quant.model import latest_predictions
 from nexus.reporting.daily import render_daily_report
-from nexus.storage.repositories import add_event, get_asset
+from nexus.storage.repositories import (
+    add_event,
+    get_asset,
+    get_assets,
+    latest_derivatives,
+    latest_snapshots,
+)
 
 router = APIRouter()
 
@@ -155,7 +172,12 @@ def get_asset_detail(
         "liquidity_status": asset.liquidity_status,
         "summary": summary,
         "snapshot": snapshot,
-        "timeframes": settings.analysis.timeframes,
+        "timeframes": sorted(
+            {
+                *settings.analysis.timeframes,
+                *([settings.futures.timeframe] if settings.futures.enabled else []),
+            }
+        ),
     }
 
 
@@ -170,10 +192,13 @@ def get_asset_candles(
     settings = get_settings_from_app(request)
     normalized = symbol.upper().strip()
     timeframe = timeframe.lower()
-    if timeframe not in settings.analysis.timeframes:
+    supported = set(settings.analysis.timeframes)
+    if settings.futures.enabled:
+        supported.add(settings.futures.timeframe)
+    if timeframe not in supported:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported timeframe {timeframe!r}; choose {settings.analysis.timeframes}",
+            detail=f"Unsupported timeframe {timeframe!r}; choose {sorted(supported)}",
         )
     asset = get_asset(session, normalized)
     if asset is None:
@@ -519,4 +544,258 @@ def check_paper_stops(
         "ok": True,
         "message": f"{stopped} position(s) closed by stop",
         "account": _paper_state(request, session),
+    }
+
+
+def _futures_feed(request: Request) -> FuturesMarkFeed | None:
+    return getattr(request.app.state, "futures_marks", None)
+
+
+def _futures_account(request: Request, session: Session) -> dict:
+    return futures_paper.account_state(
+        session,
+        get_settings_from_app(request),
+        _futures_feed(request),
+    )
+
+
+def _futures_market(session: Session, request: Request) -> dict:
+    settings = get_settings_from_app(request)
+    feed = _futures_feed(request)
+    live = feed.quotes() if feed is not None else {}
+    snapshots = latest_snapshots(session)
+    derivatives = latest_derivatives(session)
+    now = datetime.now(UTC)
+    symbols = settings.futures.symbols or [asset.symbol for asset in get_assets(session)]
+    rows = []
+    for symbol in symbols:
+        quote = live.get(symbol)
+        if quote is not None:
+            rows.append(
+                {
+                    "symbol": quote.symbol,
+                    "mark_price": quote.mark_price,
+                    "index_price": quote.index_price,
+                    "funding_rate": quote.funding_rate,
+                    "next_funding_time": quote.next_funding_time.isoformat()
+                    if quote.next_funding_time
+                    else None,
+                    "updated_at": quote.updated_at.isoformat(),
+                    "age_seconds": max(0.0, (now - quote.updated_at).total_seconds()),
+                }
+            )
+            continue
+        snapshot = snapshots.get(symbol)
+        if snapshot is None or snapshot.last_price <= 0:
+            continue
+        observed = snapshot.observed_at
+        if observed.tzinfo is None:
+            observed = observed.replace(tzinfo=UTC)
+        metric = derivatives.get(symbol)
+        rows.append(
+            {
+                "symbol": symbol,
+                "mark_price": float(snapshot.last_price),
+                "index_price": float(snapshot.last_price),
+                "funding_rate": float(metric.funding_rate) if metric else 0.0,
+                "next_funding_time": None,
+                "updated_at": observed.isoformat(),
+                "age_seconds": max(0.0, (now - observed).total_seconds()),
+            }
+        )
+    return {"as_of": queries.as_of(), "count": len(rows), "quotes": rows}
+
+
+@router.get("/futures/market", response_model=FuturesMarketResponse)
+def get_futures_market(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    return _futures_market(session, request)
+
+
+@router.get("/futures/account", response_model=FuturesAccountResponse)
+def get_futures_account(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    return _futures_account(request, session)
+
+
+@router.get("/futures/risk", response_model=FuturesRiskResponse)
+def get_futures_risk(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    checks, account, positions = futures_paper.risk_checks(
+        session, settings, _futures_feed(request)
+    )
+    path = settings.resolve_path(settings.futures.kill_switch_file)
+    return {
+        "as_of": queries.as_of(),
+        "kill_switch_active": path.exists(),
+        "checks": checks,
+        "account": account,
+        "open_symbols": [position.symbol for position in positions],
+        "limits": {
+            "max_leverage": settings.futures.max_leverage,
+            "default_leverage": settings.futures.default_leverage,
+            "max_positions": settings.futures.max_positions,
+            "risk_per_trade_pct": settings.futures.risk_per_trade_pct,
+            "max_margin_pct": settings.futures.max_margin_pct,
+            "max_total_margin_pct": settings.futures.max_total_margin_pct,
+            "max_notional_pct": settings.futures.max_notional_pct,
+            "daily_loss_limit_pct": settings.futures.daily_loss_limit_pct,
+            "taker_fee_pct": settings.futures.taker_fee_pct,
+            "slippage_bps": settings.futures.slippage_bps,
+            "maintenance_margin_pct": settings.futures.maintenance_margin_pct,
+        },
+    }
+
+
+@router.get("/futures/signals", response_model=FuturesSignalsResponse)
+def get_futures_signals(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    return futures_signal_engine.futures_signals(
+        session,
+        get_settings_from_app(request),
+        _futures_feed(request),
+    )
+
+
+@router.post("/futures/orders", response_model=FuturesActionResponse)
+def create_futures_order(
+    payload: FuturesOrderRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    try:
+        order = futures_paper.create_order(
+            session,
+            settings,
+            _futures_feed(request),
+            symbol=payload.symbol,
+            side=payload.side,
+            margin=payload.margin,
+            leverage=payload.leverage,
+            stop_price=payload.stop_price,
+            take_profit_price=payload.take_profit_price,
+        )
+    except FuturesPaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": (f"Futures order {order.id} for {order.symbol} is pending approval"),
+        "account": _futures_account(request, session),
+    }
+
+
+@router.post("/futures/orders/quick", response_model=FuturesActionResponse)
+def create_quick_futures_order(
+    payload: FuturesOrderRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    feed = _futures_feed(request)
+    try:
+        order = futures_paper.create_order(
+            session,
+            settings,
+            feed,
+            symbol=payload.symbol,
+            side=payload.side,
+            margin=payload.margin,
+            leverage=payload.leverage,
+            stop_price=payload.stop_price,
+            take_profit_price=payload.take_profit_price,
+            origin="quick",
+        )
+        position = futures_paper.approve_order(session, settings, feed, order.id)
+    except FuturesPaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": (
+            f"Quick paper fill: {position.side} {position.symbol} at {position.entry_price:.6f}"
+        ),
+        "account": _futures_account(request, session),
+    }
+
+
+@router.post("/futures/orders/{order_id}/approve", response_model=FuturesActionResponse)
+def approve_futures_order(
+    order_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    try:
+        position = futures_paper.approve_order(session, settings, _futures_feed(request), order_id)
+    except FuturesPaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Futures order {order_id} filled as position {position.id}",
+        "account": _futures_account(request, session),
+    }
+
+
+@router.post("/futures/orders/{order_id}/reject", response_model=FuturesActionResponse)
+def reject_futures_order(
+    order_id: int,
+    request: Request,
+    reason: str = Query(default="Rejected by user", max_length=200),
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        futures_paper.reject_order(session, order_id, reason)
+    except FuturesPaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Futures order {order_id} rejected",
+        "account": _futures_account(request, session),
+    }
+
+
+@router.post("/futures/positions/{position_id}/close", response_model=FuturesActionResponse)
+def close_futures_position(
+    position_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    try:
+        position = futures_paper.close_position(
+            session, settings, _futures_feed(request), position_id
+        )
+    except FuturesPaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": (
+            f"Futures position {position_id} closed at {position.exit_price:.6f}; "
+            f"net P&L {position.realized_pnl:+.2f}"
+        ),
+        "account": _futures_account(request, session),
+    }
+
+
+@router.post("/futures/check-stops", response_model=FuturesActionResponse)
+def check_futures_stops(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    closed = futures_paper.check_stops(
+        session, get_settings_from_app(request), _futures_feed(request)
+    )
+    return {
+        "ok": True,
+        "message": f"{closed} futures position(s) closed by stop/TP/liquidation",
+        "account": _futures_account(request, session),
     }

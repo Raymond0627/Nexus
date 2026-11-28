@@ -11,10 +11,13 @@ from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
+from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.adapters.exchanges.binance import BinancePublicClient
 from nexus.ai.router import NewsAIAnalyzer
 from nexus.core.settings import Settings
+from nexus.execution import futures_paper
 from nexus.execution.paper import check_stops, record_portfolio_snapshot
+from nexus.ingestion.candles import refresh_recent_candles
 from nexus.ingestion.derivatives import refresh_derivatives
 from nexus.ingestion.macro import refresh_macro
 from nexus.ingestion.news import run_news_cycle
@@ -33,9 +36,16 @@ def _number(value, default: float = 0.0) -> float:  # noqa: ANN001
 
 
 class MarketScheduler:
-    def __init__(self, settings: Settings, database: Database) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        database: Database,
+        *,
+        futures_marks: FuturesMarkFeed | None = None,
+    ) -> None:
         self.settings = settings
         self.database = database
+        self.futures_marks = futures_marks
         self.scheduler = BackgroundScheduler(timezone="UTC")
         self._started = False
         self._news_analyzer: NewsAIAnalyzer | None = None
@@ -109,6 +119,37 @@ class MarketScheduler:
             max_instances=1,
             coalesce=True,
         )
+        if self.settings.futures.enabled:
+            self.scheduler.add_job(
+                self.check_futures_stops,
+                trigger="interval",
+                seconds=max(5, min(30, self.settings.futures.mark_refresh_seconds * 2)),
+                id="check_futures_stops",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=8),
+                max_instances=1,
+                coalesce=True,
+            )
+            self.scheduler.add_job(
+                self.snapshot_futures_portfolio,
+                trigger="interval",
+                minutes=1,
+                id="snapshot_futures_portfolio",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=20),
+                max_instances=1,
+                coalesce=True,
+            )
+            self.scheduler.add_job(
+                self.refresh_futures_candles,
+                trigger="interval",
+                seconds=30,
+                id="refresh_futures_candles",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=12),
+                max_instances=1,
+                coalesce=True,
+            )
         self.scheduler.start()
         self._started = True
         logger.info(
@@ -262,3 +303,35 @@ class MarketScheduler:
                     message=f"{stopped} paper position(s) closed by stop",
                 )
         return {"stopped": float(stopped), **state}
+
+    def check_futures_stops(self) -> int:
+        """Evaluate paper-futures stops, take-profits, and liquidations."""
+        with self.database.session() as session:
+            closed = futures_paper.check_stops(session, self.settings, self.futures_marks)
+            if closed:
+                add_event(
+                    session,
+                    component="futures_paper",
+                    event_type="protective_exit",
+                    message=f"{closed} paper futures position(s) closed by stop/TP/liquidation",
+                )
+        return closed
+
+    def snapshot_futures_portfolio(self) -> dict[str, object]:
+        with self.database.session() as session:
+            state = futures_paper.record_portfolio_snapshot(
+                session, self.settings, self.futures_marks
+            )
+        return state
+
+    def refresh_futures_candles(self) -> dict[str, int]:
+        symbols = set(self.futures_marks.quotes()) if self.futures_marks is not None else None
+        stats = refresh_recent_candles(
+            self.settings,
+            self.database,
+            timeframe=self.settings.futures.timeframe,
+            limit=4,
+            symbols=symbols,
+        )
+        logger.info("Futures candle refresh: %s", stats)
+        return stats

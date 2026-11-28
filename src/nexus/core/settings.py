@@ -68,7 +68,41 @@ class TradingConfig(BaseModel):
         if self.mode != "paper" or self.live_trading_enabled:
             raise ValueError("NEXUS is paper-trading only; live trading is disabled")
         if self.leverage_enabled:
-            raise ValueError("Leverage is disabled during the paper phase")
+            raise ValueError("Spot leverage is disabled; use the paper futures account")
+        return self
+
+
+class FuturesConfig(BaseModel):
+    """Paper-only perpetual futures simulator settings."""
+
+    enabled: bool = True
+    starting_balance: float = Field(default=10_000.0, gt=0)
+    symbols: list[str] = Field(default_factory=list)
+    timeframe: str = "1m"
+    max_leverage: float = Field(default=30.0, ge=1, le=30)
+    default_leverage: float = Field(default=3.0, ge=1, le=30)
+    taker_fee_pct: float = Field(default=0.05, ge=0, le=1)
+    maker_fee_pct: float = Field(default=0.02, ge=0, le=1)
+    slippage_bps: float = Field(default=2.0, ge=0, le=50)
+    maintenance_margin_pct: float = Field(default=0.5, gt=0, le=10)
+    max_positions: int = Field(default=2, ge=1, le=10)
+    risk_per_trade_pct: float = Field(default=0.5, gt=0, le=5)
+    max_margin_pct: float = Field(default=25.0, gt=0, le=100)
+    max_total_margin_pct: float = Field(default=50.0, gt=0, le=100)
+    max_notional_pct: float = Field(default=500.0, gt=0, le=2000)
+    daily_loss_limit_pct: float = Field(default=2.0, gt=0, le=20)
+    min_signal_strength: float = Field(default=0.15, ge=0, le=1)
+    max_spread_bps: float = Field(default=10.0, gt=0, le=100)
+    mark_refresh_seconds: int = Field(default=2, ge=2, le=60)
+    mark_base_url: str = "https://fapi.binance.com"
+    kill_switch_file: str = "data/STOP_TRADING"
+
+    @model_validator(mode="after")
+    def _paper_futures_only(self) -> FuturesConfig:
+        if self.default_leverage > self.max_leverage:
+            raise ValueError("futures.default_leverage must not exceed max_leverage")
+        if self.max_leverage > 30:
+            raise ValueError("Paper futures leverage is capped at 30x")
         return self
 
 
@@ -212,6 +246,7 @@ class Settings(BaseSettings):
 
     app: AppConfig = Field(default_factory=AppConfig)
     trading: TradingConfig = Field(default_factory=TradingConfig)
+    futures: FuturesConfig = Field(default_factory=FuturesConfig)
     providers: ProviderConfig = Field(default_factory=ProviderConfig)
     universe: UniverseConfig = Field(default_factory=UniverseConfig)
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)

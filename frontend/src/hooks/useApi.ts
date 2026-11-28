@@ -17,7 +17,10 @@ interface ApiSnapshot<T> {
 export function useApi<T>(
   path: string,
   params?: Record<string, string | number | boolean | undefined>,
+  options?: { ttlMs?: number; refreshMs?: number },
 ): ApiState<T> {
+  const ttlMs = options?.ttlMs ?? 30_000;
+  const refreshMs = options?.refreshMs;
   const paramKey = JSON.stringify(params ?? {});
   const query = useMemo(() => {
     if (!params) return "";
@@ -65,7 +68,7 @@ export function useApi<T>(
       }));
 
       try {
-        const payload = await getJson<T>(url, { force });
+        const payload = await getJson<T>(url, { force, ttlMs });
         if (id === requestId.current) {
           setState({ data: payload, error: null, loading: false });
         }
@@ -80,7 +83,7 @@ export function useApi<T>(
         }
       }
     },
-    [url],
+    [url, ttlMs],
   );
 
   const reload = useCallback(async () => {
@@ -98,7 +101,12 @@ export function useApi<T>(
       });
     }
     void fetchData(false);
-  }, [url, fetchData]);
+    if (!refreshMs) return;
+    const timer = window.setInterval(() => {
+      void fetchData(true);
+    }, refreshMs);
+    return () => window.clearInterval(timer);
+  }, [url, fetchData, refreshMs]);
 
   return { ...state, reload };
 }

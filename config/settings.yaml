@@ -27,6 +27,29 @@ trading:
   slippage_bps: 5
   kill_switch_file: data/STOP_TRADING
 
+futures:
+  enabled: true
+  starting_balance: 10000
+  symbols: []
+  timeframe: 1m
+  max_leverage: 30
+  default_leverage: 3
+  taker_fee_pct: 0.05
+  maker_fee_pct: 0.02
+  slippage_bps: 2
+  maintenance_margin_pct: 0.5
+  max_positions: 2
+  risk_per_trade_pct: 0.5
+  max_margin_pct: 25
+  max_total_margin_pct: 50
+  max_notional_pct: 500
+  daily_loss_limit_pct: 2.0
+  min_signal_strength: 0.15
+  max_spread_bps: 10
+  mark_refresh_seconds: 2
+  mark_base_url: https://fapi.binance.com
+  kill_switch_file: data/STOP_TRADING
+
 providers:
   binance_base_url: https://api.binance.com
   coingecko_base_url: https://api.coingecko.com/api/v3
