@@ -203,6 +203,7 @@ The React dashboard is a clean, light-first workstation:
 | `POST /api/paper/positions/{id}/close` | Close an open paper position |
 | `POST /api/paper/check-stops` | Evaluate and close positions below their stop |
 | `GET /api/research/preview` | Render the daily Obsidian note without writing |
+| `GET /api/observation/status` | Seven-day Phase 15 observation tracker |
 | `GET /api/system/events` | Recent pipeline events |
 
 The market/intelligence endpoints are read-only. The only mutating endpoints are
@@ -292,7 +293,25 @@ Correlation is not causation.
 - Both the HTTPS (27124) and HTTP (27123) loopback endpoints are supported. The
   API key must be in `.env`; no key is committed.
 
+## Phase 15 observation gate
 
+The paper release starts an observation marker at `data/observation_start.json`
+and records a `paper_execution / observation_started` system event. The
+Portfolio & Risk page and `GET /api/observation/status` show elapsed days,
+remaining days, snapshot count, and the latest equity point.
+
+Rules for a valid gate:
+
+- keep the API and its scheduler running continuously for seven full days;
+- keep the paper account in manual-approval mode;
+- review logs, scheduler failures, incidents, fees, drawdown, and blocked
+  signals at the end;
+- do not backfill snapshots or compress the calendar gate.
+
+If the process was down, the earliest valid completion date moves forward. The
+gate is evidence of operational behavior, not a profitability claim.
+
+## AI provider
 
 The AI router supports **OpenCode Go** (primary) and direct DeepSeek (fallback).
 `variant` is treated as a model variant; the configured model string is

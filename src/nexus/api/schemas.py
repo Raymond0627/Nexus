@@ -391,6 +391,18 @@ class ResearchPreviewResponse(BaseModel):
     markdown: str
 
 
+class ObservationResponse(BaseModel):
+    started: bool
+    started_at: str | None
+    required_days: int
+    elapsed_days: float
+    remaining_days: float
+    complete: bool
+    snapshots: int
+    latest_snapshot: str | None
+    note: str
+
+
 class MarketRegime(BaseModel):
     label: str
     bull_pct: float

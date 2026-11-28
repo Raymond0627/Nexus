@@ -3,6 +3,7 @@ import { sendJson } from "../api";
 import { useApi } from "../hooks/useApi";
 import type {
   KillSwitchResponse,
+  ObservationResponse,
   PaperAccount,
   RiskStatusResponse,
 } from "../types";
@@ -65,12 +66,13 @@ function EquityCurve({ points }: { points: PaperAccount["equity_curve"] }) {
 export function Portfolio() {
   const risk = useApi<RiskStatusResponse>("/api/risk/status");
   const account = useApi<PaperAccount>("/api/paper/account");
+  const observation = useApi<ObservationResponse>("/api/observation/status");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   async function refreshAll() {
-    await Promise.all([risk.reload(), account.reload()]);
+    await Promise.all([risk.reload(), account.reload(), observation.reload()]);
   }
 
   async function toggleKillSwitch() {
@@ -160,6 +162,56 @@ export function Portfolio() {
           tone={state.kill_switch_active ? "negative" : "neutral"}
         />
       </div>
+
+      <section className="card">
+        <div className="card-heading">
+          <div>
+            <div className="eyebrow">PHASE 15 · SEVEN-DAY OBSERVATION</div>
+            <h2>
+              {observation.data?.started
+                ? `${observation.data.elapsed_days.toFixed(1)} of ${observation.data.required_days} days`
+                : "Observation not started"}
+            </h2>
+          </div>
+          <StatusBadge
+            label={
+              observation.data?.complete
+                ? "Time gate reached"
+                : observation.data?.started
+                  ? "Observing"
+                  : "Not started"
+            }
+            tone={observation.data?.complete ? "green" : observation.data?.started ? "teal" : "amber"}
+            dot
+          />
+        </div>
+        {observation.data?.started ? (
+          <>
+            <div className="progress-track">
+              <span
+                style={{
+                  width: `${Math.min(
+                    100,
+                    (observation.data.elapsed_days / observation.data.required_days) * 100,
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="equity-meta">
+              <span>Started {formatTime(observation.data.started_at)}</span>
+              <span>{observation.data.remaining_days.toFixed(1)} days remaining</span>
+              <span>{observation.data.snapshots.toLocaleString()} equity snapshots</span>
+              <span>Latest {formatTime(observation.data.latest_snapshot)}</span>
+            </div>
+            <p className="footnote">{observation.data.note}</p>
+          </>
+        ) : (
+          <div className="empty-state">
+            {observation.data?.note ?? "Observation marker unavailable."} The gate cannot be
+            compressed; run the paper system continuously for seven real days.
+          </div>
+        )}
+      </section>
 
       <div className="two-column">
         <section className="card">

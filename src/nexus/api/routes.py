@@ -21,6 +21,7 @@ from nexus.api.schemas import (
     NewsDetailResponse,
     NewsIntelligenceResponse,
     NewsListResponse,
+    ObservationResponse,
     OnchainResponse,
     OverviewResponse,
     PaperAccountResponse,
@@ -34,6 +35,7 @@ from nexus.api.schemas import (
     SystemHealth,
     TechnicalIntelligenceResponse,
 )
+from nexus.core.observation import observation_status
 from nexus.core.settings import Settings, get_secrets
 from nexus.execution import paper as paper_engine
 from nexus.execution.paper import PaperError
@@ -419,6 +421,11 @@ def get_research_preview(request: Request) -> dict:
         "note_path": str(path),
         "markdown": markdown,
     }
+
+
+@router.get("/observation/status", response_model=ObservationResponse)
+def get_observation_status(request: Request) -> dict:
+    return observation_status(get_settings_from_app(request), request.app.state.database)
 
 
 @router.get("/paper/account", response_model=PaperAccountResponse)

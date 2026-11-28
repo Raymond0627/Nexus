@@ -416,6 +416,18 @@ export interface ResearchPreviewResponse {
   markdown: string;
 }
 
+export interface ObservationResponse {
+  started: boolean;
+  started_at: string | null;
+  required_days: number;
+  elapsed_days: number;
+  remaining_days: number;
+  complete: boolean;
+  snapshots: number;
+  latest_snapshot: string | null;
+  note: string;
+}
+
 export interface TechnicalIntelligenceResponse {
   as_of: string;
   engine: EngineStatus;
