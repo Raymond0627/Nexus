@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets
+.env
+*.pem
+*.key
+
+# Runtime data / generated artefacts
+data/
+artifacts/
+logs/
+obsidian-vault/
+*.sqlite
+*.sqlite-*
+*.parquet
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+
+# OS noise
+Thumbs.db
+Desktop.ini
+.DS_Store

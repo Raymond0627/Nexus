@@ -1,0 +1,10 @@
+Title: {title}
+Source: {source} (tier: {tier})
+Published: {published_at}
+Rule category: {category}
+Rule assets: {assets}
+Summary: {summary}
+
+Analyse this event for a crypto research dashboard. Return the required JSON.
+Keep key_facts to confirmed claims in the text. Put speculation in uncertainties.
+Do not recommend a trade.

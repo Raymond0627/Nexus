@@ -1,0 +1,290 @@
+# NEXUS Crypto AI configuration
+# Secrets belong in .env, never here.
+
+app:
+  name: NEXUS Crypto AI
+  environment: development
+  timezone_storage: UTC
+  api_host: 127.0.0.1
+  api_port: 8000
+  dashboard_origin: http://127.0.0.1:5173
+
+trading:
+  mode: paper
+  live_trading_enabled: false
+  manual_approval_required: true
+  starting_balance: 10000
+  quote_currency: USDT
+  leverage_enabled: false
+  max_open_positions: 3
+  risk_per_trade_pct: 0.5
+  daily_loss_limit_pct: 2.0
+
+providers:
+  binance_base_url: https://api.binance.com
+  coingecko_base_url: https://api.coingecko.com/api/v3
+  request_timeout_seconds: 20
+  max_retries: 3
+  min_request_interval_seconds: 0.15
+
+universe:
+  target_count: 50
+  quote_asset: USDT
+  min_24h_quote_volume: 5000000
+  max_spread_bps: 25
+  exclude_leveraged_tokens: true
+  exclude_stablecoins_from_directional_signals: true
+  exclude_bases:
+    - USDC
+    - FDUSD
+    - TUSD
+    - BUSD
+    - DAI
+    - USDP
+    - PYUSD
+    - USD1
+    - EUR
+    - EURI
+    - AEUR
+    - USDE
+    - USDS
+    - RLUSD
+    - USDL
+    - USDX
+    - XUSD
+    - USDO
+    - USDG
+    - SPCXB
+    - MSTRB
+    - CRCLB
+    - NBISB
+    - MUB
+    - SOXLB
+  leveraged_suffixes:
+    - 3L
+    - 3S
+    - 5L
+    - 5S
+    - BULL
+    - BEAR
+
+analysis:
+  scheduler_enabled: true
+  scheduled_interval_minutes: 15
+  base_timeframe: 1h
+  timeframes:
+    - 1h
+    - 4h
+    - 1d
+  history_days: 365
+  horizons:
+    - 1h
+    - 4h
+    - 1d
+  feature_version: technical-v1
+
+ai:
+  enabled: true
+  provider: opencode_go
+  opencode_go_base_url: ""
+  model: deepseek-v4.1-flash
+  variant: max
+  api_key_env: OPENCODE_GO_API_KEY
+  secondary_provider_enabled: false
+  deepseek_base_url: https://api.deepseek.com
+  deepseek_model: deepseek-chat
+  daily_budget_usd: 2.0
+  max_event_calls: 20
+  high_impact_only: true
+  require_json_schema: true
+
+news:
+  enabled: true
+  poll_interval_minutes: 15
+  max_items_per_feed: 50
+  request_timeout_seconds: 20
+  cluster_window_hours: 24
+  min_title_similarity: 0.82
+  exclude_title_patterns:
+    - "ETH Gas:"
+  feeds:
+    - name: cryptocurrency.cv
+      url: https://cryptocurrency.cv/feed.xml
+      tier: aggregator
+      enabled: true
+    - name: coindesk
+      url: https://www.coindesk.com/arc/outboundfeeds/rss/
+      tier: major
+      enabled: true
+    - name: cointelegraph
+      url: https://cointelegraph.com/rss
+      tier: major
+      enabled: true
+    - name: decrypt
+      url: https://decrypt.co/feed
+      tier: major
+      enabled: true
+    - name: cryptoslate
+      url: https://cryptoslate.com/feed/
+      tier: major
+      enabled: true
+    - name: bitcoinmagazine
+      url: https://bitcoinmagazine.com/feed
+      tier: major
+      enabled: true
+  credibility_tiers:
+    official: 0.95
+    major: 0.80
+    aggregator: 0.55
+    unknown: 0.35
+  asset_aliases:
+    BTC:
+      - bitcoin
+      - btc
+      - xbt
+    ETH:
+      - ethereum
+      - eth
+      - ether
+    SOL:
+      - solana
+      - sol
+    BNB:
+      - bnb
+      - binance coin
+      - binance smart chain
+      - bsc
+    XRP:
+      - xrp
+      - ripple
+    ADA:
+      - cardano
+      - ada
+    DOGE:
+      - dogecoin
+      - doge
+    AVAX:
+      - avalanche
+      - avax
+  category_keywords:
+    exploit:
+      - hack
+      - hacked
+      - exploit
+      - breached
+      - drained
+      - vulnerability
+    regulation:
+      - sec
+      - regulator
+      - lawsuit
+      - court
+      - ban
+      - legal
+      - compliance
+    etf:
+      - etf
+      - spot etf
+      - approval
+      - filing
+    listing:
+      - listing
+      - lists
+      - listed
+      - delist
+      - delisting
+      - trading pair
+    partnership:
+      - partnership
+      - partners
+      - collaboration
+      - integration
+    upgrade:
+      - upgrade
+      - hard fork
+      - mainnet
+      - protocol update
+    token_unlock:
+      - unlock
+      - vesting
+      - token release
+    funding:
+      - raises
+      - funding round
+      - series a
+      - series b
+      - investment
+    macro:
+      - fed
+      - inflation
+      - cpi
+      - interest rate
+      - fomc
+      - recession
+  high_impact_categories:
+    - exploit
+    - regulation
+    - etf
+    - listing
+    - macro
+  relevance_keywords:
+    - crypto
+    - cryptocurrency
+    - bitcoin
+    - ethereum
+    - blockchain
+    - token
+    - defi
+    - stablecoin
+    - altcoin
+    - exchange
+    - etf
+    - sec
+    - web3
+    - nft
+    - mining
+    - wallet
+    - on-chain
+    - binance
+    - coinbase
+    - solana
+    - xrp
+    - dogecoin
+    - cardano
+
+macro:
+  enabled: true
+  poll_interval_minutes: 60
+  yahoo_base_url: https://query1.finance.yahoo.com
+  series:
+    - series_id: dxy
+      symbol: DX-Y.NYB
+      name: US Dollar Index
+      unit: index
+    - series_id: spx
+      symbol: ^GSPC
+      name: S&P 500
+      unit: index
+    - series_id: us10y
+      symbol: ^TNX
+      name: US 10Y yield
+      unit: percent
+
+obsidian:
+  enabled: true
+  base_url: https://127.0.0.1:27124
+  vault: Crypto-Intelligence
+  # Local REST API plugin uses a self-signed certificate; loopback only.
+  verify_tls: false
+
+storage:
+  database_path: data/database/nexus.sqlite
+  parquet_dir: data/parquet
+  raw_dir: data/raw
+  retention_days: 400
+
+logging:
+  level: INFO
+  file: logs/nexus.log
+  max_bytes: 5242880
+  backup_count: 3

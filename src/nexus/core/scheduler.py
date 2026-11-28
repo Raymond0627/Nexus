@@ -1,0 +1,239 @@
+"""Periodic market snapshot refresh.
+
+Only lightweight ticker refreshes run here. Historical candle downloads remain
+explicit CLI operations so a scheduler cannot silently cause heavy API usage.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+from nexus.adapters.exchanges.binance import BinancePublicClient
+from nexus.ai.router import NewsAIAnalyzer
+from nexus.core.settings import Settings
+from nexus.ingestion.derivatives import refresh_derivatives
+from nexus.ingestion.macro import refresh_macro
+from nexus.ingestion.news import run_news_cycle
+from nexus.ingestion.onchain import refresh_onchain
+from nexus.storage.db import Database
+from nexus.storage.repositories import add_event, add_snapshots, get_assets
+
+logger = logging.getLogger(__name__)
+
+
+def _number(value, default: float = 0.0) -> float:  # noqa: ANN001
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+class MarketScheduler:
+    def __init__(self, settings: Settings, database: Database) -> None:
+        self.settings = settings
+        self.database = database
+        self.scheduler = BackgroundScheduler(timezone="UTC")
+        self._started = False
+        self._news_analyzer: NewsAIAnalyzer | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._started and self.scheduler.running
+
+    def start(self) -> None:
+        if self._started:
+            return
+        self.scheduler.add_job(
+            self.refresh_snapshots,
+            trigger="interval",
+            minutes=self.settings.analysis.scheduled_interval_minutes,
+            id="refresh_market_snapshots",
+            replace_existing=True,
+            next_run_time=datetime.now(UTC),
+            max_instances=1,
+            coalesce=True,
+        )
+        if self.settings.news.enabled:
+            self.scheduler.add_job(
+                self.refresh_news,
+                trigger="interval",
+                minutes=self.settings.news.poll_interval_minutes,
+                id="refresh_news",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC),
+                max_instances=1,
+                coalesce=True,
+            )
+        self.scheduler.add_job(
+            self.refresh_derivatives,
+            trigger="interval",
+            minutes=self.settings.analysis.scheduled_interval_minutes,
+            id="refresh_derivatives",
+            replace_existing=True,
+            next_run_time=datetime.now(UTC) + timedelta(seconds=10),
+            max_instances=1,
+            coalesce=True,
+        )
+        self.scheduler.add_job(
+            self.refresh_onchain,
+            trigger="interval",
+            minutes=max(30, self.settings.analysis.scheduled_interval_minutes),
+            id="refresh_onchain",
+            replace_existing=True,
+            next_run_time=datetime.now(UTC) + timedelta(seconds=20),
+            max_instances=1,
+            coalesce=True,
+        )
+        if self.settings.macro.enabled:
+            self.scheduler.add_job(
+                self.refresh_macro,
+                trigger="interval",
+                minutes=self.settings.macro.poll_interval_minutes,
+                id="refresh_macro",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=30),
+                max_instances=1,
+                coalesce=True,
+            )
+        self.scheduler.start()
+        self._started = True
+        logger.info(
+            "Scheduler started (snapshots every %s min, news every %s min)",
+            self.settings.analysis.scheduled_interval_minutes,
+            self.settings.news.poll_interval_minutes,
+        )
+
+    def shutdown(self) -> None:
+        if self._started:
+            self.scheduler.shutdown(wait=False)
+            self._started = False
+
+    def refresh_snapshots(self) -> int:
+        """Fetch public tickers and append snapshots for active assets."""
+        try:
+            with BinancePublicClient(
+                self.settings.providers.binance_base_url,
+                timeout=self.settings.providers.request_timeout_seconds,
+                max_retries=self.settings.providers.max_retries,
+                min_interval_seconds=self.settings.providers.min_request_interval_seconds,
+            ) as client:
+                tickers = client.ticker_24h()
+        except Exception as exc:  # pragma: no cover - network path
+            logger.warning("Snapshot refresh failed: %s", exc)
+            with self.database.session() as session:
+                add_event(
+                    session,
+                    component="market_data",
+                    severity="error",
+                    event_type="provider_error",
+                    message=f"Ticker refresh failed: {exc}",
+                )
+            return 0
+
+        ticker_map = {str(item.get("symbol", "")): item for item in tickers}
+        observed_at = datetime.now(UTC)
+        rows = []
+        with self.database.session() as session:
+            for asset in get_assets(session):
+                ticker = ticker_map.get(asset.exchange_symbol)
+                if not ticker:
+                    continue
+                bid = _number(ticker.get("bidPrice"))
+                ask = _number(ticker.get("askPrice"))
+                last = _number(ticker.get("lastPrice"))
+                mid = (bid + ask) / 2 if bid > 0 and ask > 0 else 0.0
+                rows.append(
+                    {
+                        "symbol": asset.symbol,
+                        "bid": bid,
+                        "ask": ask,
+                        "spread_bps": ((ask - bid) / mid * 10_000) if mid else 0.0,
+                        "last_price": last,
+                        "quote_volume": _number(ticker.get("quoteVolume")),
+                        "change_24h_pct": _number(ticker.get("priceChangePercent")),
+                        "observed_at": observed_at,
+                    }
+                )
+            add_snapshots(session, rows)
+        logger.info("Updated %d market snapshots", len(rows))
+        return len(rows)
+
+    def refresh_news(self) -> dict[str, int]:
+        """Fetch free RSS feeds and store classified events."""
+        try:
+            if self._news_analyzer is None and self.settings.ai.enabled:
+                self._news_analyzer = NewsAIAnalyzer(self.settings, self.database)
+            analyzer = (
+                self._news_analyzer if self._news_analyzer and self._news_analyzer.enabled else None
+            )
+            stats = run_news_cycle(self.settings, self.database, ai_analyzer=analyzer)
+            logger.info("News refresh complete: %s", stats)
+            return stats
+        except Exception as exc:  # pragma: no cover - network/scheduler boundary
+            logger.exception("News refresh failed")
+            with self.database.session() as session:
+                add_event(
+                    session,
+                    component="news",
+                    severity="error",
+                    event_type="cycle_error",
+                    message=f"News refresh failed: {exc}",
+                )
+            return {"fetched": 0, "inserted": 0, "duplicates": 0}
+
+    def refresh_derivatives(self) -> dict[str, int]:
+        """Refresh public funding/OI/positioning metrics."""
+        try:
+            stats = refresh_derivatives(self.settings, self.database)
+            logger.info("Derivatives refresh complete: %s", stats)
+            return stats
+        except Exception as exc:  # pragma: no cover - network/scheduler boundary
+            logger.exception("Derivatives refresh failed")
+            with self.database.session() as session:
+                add_event(
+                    session,
+                    component="derivatives",
+                    severity="error",
+                    event_type="refresh_error",
+                    message=f"Derivatives refresh failed: {exc}",
+                )
+            return {"covered": 0, "missing": 0, "assets": 0}
+
+    def refresh_onchain(self) -> dict[str, int]:
+        """Refresh free BTC/ETH on-chain metrics."""
+        try:
+            stats = refresh_onchain(self.settings, self.database)
+            logger.info("On-chain refresh complete: %s", stats)
+            return stats
+        except Exception as exc:  # pragma: no cover - network/scheduler boundary
+            logger.exception("On-chain refresh failed")
+            with self.database.session() as session:
+                add_event(
+                    session,
+                    component="onchain",
+                    severity="error",
+                    event_type="refresh_error",
+                    message=f"On-chain refresh failed: {exc}",
+                )
+            return {"btc_metrics": 0, "eth_metrics": 0}
+
+    def refresh_macro(self) -> dict[str, int]:
+        """Refresh free macro proxies."""
+        try:
+            stats = refresh_macro(self.settings, self.database)
+            logger.info("Macro refresh complete: %s", stats)
+            return stats
+        except Exception as exc:  # pragma: no cover - network/scheduler boundary
+            logger.exception("Macro refresh failed")
+            with self.database.session() as session:
+                add_event(
+                    session,
+                    component="macro",
+                    severity="error",
+                    event_type="refresh_error",
+                    message=f"Macro refresh failed: {exc}",
+                )
+            return {"series": 0, "missing": 0}
