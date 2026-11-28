@@ -16,6 +16,8 @@ from nexus.ai.news_actions import NewsAIError, analyze_event, translate_event
 from nexus.api import queries
 from nexus.api.schemas import (
     AssetDetailResponse,
+    BotConfigRequest,
+    BotConfigResponse,
     BotsResponse,
     BotSummary,
     BotToggleResponse,
@@ -77,7 +79,7 @@ from nexus.storage.repositories import (
 
 router = APIRouter()
 
-CHART_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+CHART_TIMEFRAMES = ("1m", "5m", "15m", "30m", "1h", "4h", "1d")
 _TICKS_SEED_CACHE: dict[str, tuple[float, list[tuple[datetime, float]]]] = {}
 _TICKS_SEED_LOCK = threading.Lock()
 _TICKS_SEED_TTL = 30.0
@@ -1042,13 +1044,25 @@ def get_bot_signals(
     detail = bot_engine.bot_detail(settings, database, _futures_feed(request), key)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
-    with database.session() as session:
-        snapshot = bot_engine.intelligence_snapshot(session, settings, database)
-        candidates = bot_engine.strategy_signals(key, snapshot, settings)
+    timeframe = str(detail.get("timeframe", "1m"))
+    feed = _futures_feed(request)
+    if timeframe == "1s":
+        candidates = bot_engine.tick_scalper_signals(feed, settings)
+    else:
+        with database.session() as session:
+            snapshot = bot_engine.intelligence_snapshot(
+                session, settings, database, timeframe=timeframe
+            )
+            candidates = bot_engine.strategy_signals(key, snapshot, settings)
     equity = float(detail["equity"])
     leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
-    risk_budget = equity * settings.bots.risk_per_trade_pct / 100.0
+    is_tick = timeframe == "1s"
+    risk_pct = 0.05 if is_tick else settings.bots.risk_per_trade_pct
+    risk_budget = equity * risk_pct / 100.0
+    margin_cap_pct = 0.05 if is_tick else 0.2
+    notional_cap = 0.5 if is_tick else 1.5
     strategy = STRATEGIES[normalize_strategy_key(key)]
+    tp_multiple = 1.0 if is_tick else strategy.tp_multiple
     rows: list[dict] = []
     for candidate in candidates:
         price = candidate.get("price")
@@ -1056,17 +1070,17 @@ def get_bot_signals(
             continue
         price = float(price)
         stop_distance = float(candidate["stop_distance"])
-        notional = min(risk_budget / stop_distance, equity * 1.5)
-        margin = min(notional / leverage, equity * 0.2)
+        notional = min(risk_budget / stop_distance, equity * notional_cap)
+        margin = min(notional / leverage, equity * margin_cap_pct)
         if margin < 10:
             continue
         side = str(candidate["side"])
         if side == "long":
             stop_price = price * (1.0 - stop_distance)
-            take_profit_price = price * (1.0 + stop_distance * strategy.tp_multiple)
+            take_profit_price = price * (1.0 + stop_distance * tp_multiple)
         else:
             stop_price = price * (1.0 + stop_distance)
-            take_profit_price = price * (1.0 - stop_distance * strategy.tp_multiple)
+            take_profit_price = price * (1.0 - stop_distance * tp_multiple)
         rows.append(
             {
                 "symbol": candidate["symbol"],
@@ -1098,6 +1112,30 @@ def get_bot_signals(
         "name": detail["name"],
         "count": len(rows),
         "signals": rows,
+    }
+
+
+@router.patch("/bots/{key}/config", response_model=BotConfigResponse)
+def configure_bot(
+    key: str,
+    payload: BotConfigRequest,
+    request: Request,
+) -> dict:
+    try:
+        bot = bot_engine.set_bot_timeframe(
+            get_settings_from_app(request),
+            request.app.state.database,
+            key,
+            payload.timeframe,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if bot is None:
+        raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
+    return {
+        "ok": True,
+        "message": f"{bot['name']} timeframe set to {bot['timeframe']}",
+        "bot": bot,
     }
 
 

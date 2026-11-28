@@ -502,6 +502,7 @@ class BotAccount(Base):
     key: Mapped[str] = mapped_column(String(24), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(80))
     strategy: Mapped[str] = mapped_column(String(32))
+    timeframe: Mapped[str] = mapped_column(String(8), default="1m")
     model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     starting_balance: Mapped[float] = mapped_column(Float, default=10_000.0)
     cash: Mapped[float] = mapped_column(Float, default=10_000.0)

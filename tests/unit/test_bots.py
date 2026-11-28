@@ -51,6 +51,29 @@ def test_ensure_bots_creates_three_disabled_paper_accounts(test_settings) -> Non
         ]
         assert all(account.enabled is False for account in accounts)
         assert all(account.starting_balance == 10_000 for account in accounts)
+        assert all(account.timeframe == "1m" for account in accounts)
         assert len({account.id for account in accounts}) == 3
+    finally:
+        database.dispose()
+
+
+def test_set_bot_timeframe_persists(test_settings) -> None:
+    from nexus.execution.bots import set_bot_timeframe
+
+    database = Database(test_settings.database_url)
+    database.create_all()
+    try:
+        ensure_bots(test_settings, database)
+        result = set_bot_timeframe(test_settings, database, "momentum", "5m")
+        assert result is not None
+        assert result["timeframe"] == "5m"
+        accounts = ensure_bots(test_settings, database)
+        assert next(account for account in accounts if account.key == "momentum").timeframe == "5m"
+        try:
+            set_bot_timeframe(test_settings, database, "momentum", "2m")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid timeframe should be rejected")
     finally:
         database.dispose()

@@ -62,6 +62,17 @@ STRATEGY_ALIASES = {
     "ensemble_ml": "ensemble",
 }
 
+BOT_TIMEFRAMES = ("1s", "1m", "5m", "15m", "30m", "1h")
+TIMEFRAME_HOLD_MINUTES = {
+    "1m": 30,
+    "5m": 60,
+    "15m": 120,
+    "30m": 240,
+    "1h": 480,
+}
+TICK_STOP_PCT = 0.0015
+TICK_HOLD_SECONDS = 30
+
 
 def normalize_strategy_key(key: str) -> str:
     return STRATEGY_ALIASES.get(key, key)

@@ -701,6 +701,8 @@ class BotSummary(BaseModel):
     strategy: str
     model_version: str | None
     enabled: bool
+    timeframe: str = "1m"
+    plan: dict = {}
     last_scan_at: str | None = None
     last_signal_count: int = 0
     best_technical: dict | None = None
@@ -736,6 +738,16 @@ class BotsResponse(BaseModel):
 
 
 class BotToggleResponse(BaseModel):
+    ok: bool
+    message: str
+    bot: dict
+
+
+class BotConfigRequest(BaseModel):
+    timeframe: str
+
+
+class BotConfigResponse(BaseModel):
     ok: bool
     message: str
     bot: dict

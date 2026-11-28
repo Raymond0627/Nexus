@@ -10,6 +10,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from sqlalchemy import select
 
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.adapters.exchanges.binance import BinancePublicClient
@@ -24,6 +25,7 @@ from nexus.ingestion.macro import refresh_macro
 from nexus.ingestion.news import run_news_cycle
 from nexus.ingestion.onchain import refresh_onchain
 from nexus.storage.db import Database
+from nexus.storage.models import BotAccount
 from nexus.storage.repositories import add_event, add_snapshots, get_assets
 
 logger = logging.getLogger(__name__)
@@ -155,10 +157,30 @@ class MarketScheduler:
             self.scheduler.add_job(
                 self.run_bot_traders,
                 trigger="interval",
-                seconds=5,
+                seconds=15,
                 id="run_bot_traders",
                 replace_existing=True,
                 next_run_time=datetime.now(UTC) + timedelta(seconds=7),
+                max_instances=1,
+                coalesce=True,
+            )
+            self.scheduler.add_job(
+                self.run_tick_bot_traders,
+                trigger="interval",
+                seconds=1,
+                id="run_tick_bot_traders",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=8),
+                max_instances=1,
+                coalesce=True,
+            )
+            self.scheduler.add_job(
+                self.refresh_bot_timeframes,
+                trigger="interval",
+                seconds=120,
+                id="refresh_bot_timeframes",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=20),
                 max_instances=1,
                 coalesce=True,
             )
@@ -349,7 +371,48 @@ class MarketScheduler:
         return stats
 
     def run_bot_traders(self) -> dict[str, int]:
-        stats = bot_engine.run_bots(self.settings, self.database, self.futures_marks)
+        stats = bot_engine.run_bots(
+            self.settings,
+            self.database,
+            self.futures_marks,
+            exclude_timeframe="1s",
+        )
         if stats["opened"] or stats["closed"]:
             logger.info("Bot runner: %s", stats)
+        return stats
+
+    def run_tick_bot_traders(self) -> dict[str, int]:
+        stats = bot_engine.run_bots(
+            self.settings,
+            self.database,
+            self.futures_marks,
+            only_timeframe="1s",
+        )
+        if stats["opened"] or stats["closed"]:
+            logger.info("Tick bot runner: %s", stats)
+        return stats
+
+    def refresh_bot_timeframes(self) -> dict[str, dict[str, int]]:
+        with self.database.session() as session:
+            timeframes = set(
+                session.scalars(
+                    select(BotAccount.timeframe).where(BotAccount.enabled.is_(True))
+                ).all()
+            )
+        wanted = sorted(
+            timeframe for timeframe in timeframes if timeframe in {"5m", "15m", "30m", "1h"}
+        )
+        if not wanted:
+            return {}
+        symbols = set(self.futures_marks.quotes()) if self.futures_marks is not None else None
+        stats: dict[str, dict[str, int]] = {}
+        for timeframe in wanted:
+            stats[timeframe] = refresh_recent_candles(
+                self.settings,
+                self.database,
+                timeframe=timeframe,
+                limit=3,
+                symbols=symbols,
+            )
+        logger.info("Bot timeframe candle refresh: %s", stats)
         return stats

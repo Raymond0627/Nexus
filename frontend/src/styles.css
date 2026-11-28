@@ -3172,3 +3172,56 @@ tbody tr:hover {
     grid-template-columns: 1fr;
   }
 }
+
+.futures-bot-config {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.futures-bot-config label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.futures-bot-config select {
+  padding: 4px 6px;
+  font-size: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.futures-bot-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+
+.futures-bot-plan div {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 6px;
+}
+
+.futures-bot-plan span {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.futures-bot-plan strong {
+  color: var(--ink-soft);
+  font-weight: 500;
+}

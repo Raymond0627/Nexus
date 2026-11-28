@@ -17,7 +17,11 @@ from nexus.api import queries
 from nexus.core.settings import Settings
 from nexus.execution.futures_paper import _liquidation_price
 from nexus.execution.strategies import (
+    BOT_TIMEFRAMES,
     STRATEGIES,
+    TICK_HOLD_SECONDS,
+    TICK_STOP_PCT,
+    TIMEFRAME_HOLD_MINUTES,
     evaluate_strategy,
     normalize_strategy_key,
 )
@@ -83,6 +87,8 @@ def ensure_bots(settings: Settings, database: Database) -> list[BotAccount]:
         for key, name, strategy in BOT_DEFS:
             if key in existing:
                 existing[key].strategy = strategy
+                if existing[key].timeframe not in BOT_TIMEFRAMES:
+                    existing[key].timeframe = "1m"
                 if key == "ensemble" and latest_model:
                     existing[key].model_version = latest_model
                 continue
@@ -170,8 +176,10 @@ def intelligence_snapshot(
     session: Session,
     settings: Settings,
     database: Database,
+    *,
+    timeframe: str | None = None,
 ) -> dict[str, Any]:
-    rows = queries.futures_market_rows(session, settings)
+    rows = queries.futures_market_rows(session, settings, timeframe=timeframe)
     macro = queries.macro_summary(session)
     news = _news_scores(session)
     ai_news = _ai_news_scores(session)
@@ -376,6 +384,50 @@ def strategy_signals(
     return signals
 
 
+def tick_scalper_signals(
+    feed: FuturesMarkFeed | None,
+    settings: Settings,
+) -> list[dict[str, Any]]:
+    """1s tick-momentum entries for the high-frequency timeframe."""
+    if feed is None:
+        return []
+    signals: list[dict[str, Any]] = []
+    for symbol, quote in feed.quotes().items():
+        history = feed.history(symbol, 12)
+        if len(history) < 5:
+            continue
+        prices = [price for _, price in history]
+        if prices[0] <= 0:
+            continue
+        change = prices[-1] / prices[0] - 1.0
+        if abs(change) < 0.0002:
+            continue
+        technical = max(-1.0, min(1.0, change / 0.002))
+        side = "long" if change > 0 else "short"
+        signals.append(
+            {
+                "symbol": symbol,
+                "asset": symbol.split("/")[0].upper(),
+                "side": side,
+                "score": technical,
+                "confidence": abs(technical),
+                "price": quote.mark_price,
+                "technical": technical,
+                "news": 0.0,
+                "ai_news": 0.0,
+                "onchain": 0.0,
+                "derivative": 0.0,
+                "macro": 0.0,
+                "breadth": 0.0,
+                "directional": None,
+                "stop_distance": TICK_STOP_PCT,
+                "reasons": [f"tick momentum {change * 100:+.3f}% over {len(prices)} marks"],
+            }
+        )
+    signals.sort(key=lambda item: item["confidence"], reverse=True)
+    return signals
+
+
 def _open_position(
     session: Session,
     settings: Settings,
@@ -398,14 +450,16 @@ def _open_position(
             return None
     signal["orderbook_imbalance"] = imbalance
     equity = float(state["equity"])
-    risk_budget = equity * settings.bots.risk_per_trade_pct / 100
+    is_tick = account.timeframe == "1s"
+    risk_pct = 0.05 if is_tick else settings.bots.risk_per_trade_pct
+    risk_budget = equity * risk_pct / 100
     notional = min(
         risk_budget / signal["stop_distance"],
-        equity * 1.5,
+        equity * (0.5 if is_tick else 1.5),
     )
     leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
     margin = notional / leverage
-    margin = min(margin, equity * 0.2)
+    margin = min(margin, equity * (0.05 if is_tick else 0.2))
     if margin < 10:
         return None
     ok, reason = _risk_ok(settings, account, state, notional, margin)
@@ -435,6 +489,11 @@ def _open_position(
     liquidation = _liquidation_price(
         signal["side"], fill, leverage, settings.futures.maintenance_margin_pct
     )
+    time_stop_delta = (
+        timedelta(seconds=TICK_HOLD_SECONDS)
+        if is_tick
+        else timedelta(minutes=TIMEFRAME_HOLD_MINUTES.get(account.timeframe, time_stop_minutes))
+    )
     position = BotPosition(
         account_id=account.id,
         symbol=signal["symbol"],
@@ -447,7 +506,7 @@ def _open_position(
         stop_price=stop,
         take_profit_price=take_profit,
         liquidation_price=liquidation,
-        time_stop_at=datetime.now(UTC) + timedelta(minutes=time_stop_minutes),
+        time_stop_at=datetime.now(UTC) + time_stop_delta,
         status="open",
         fees_paid=fee,
         entry_confidence=signal["confidence"],
@@ -593,7 +652,11 @@ def _check_exits(
         ):
             _close_position(session, settings, feed, position, reason="take_profit")
             continue
-        if now >= position.time_stop_at:
+        if now >= (
+            position.time_stop_at
+            if position.time_stop_at.tzinfo is not None
+            else position.time_stop_at.replace(tzinfo=UTC)
+        ):
             _close_position(session, settings, feed, position, reason="time_stop")
 
 
@@ -630,21 +693,33 @@ def run_bots(
     settings: Settings,
     database: Database,
     feed: FuturesMarkFeed | None,
+    *,
+    only_timeframe: str | None = None,
+    exclude_timeframe: str | None = None,
 ) -> dict[str, int]:
     if not settings.bots.enabled:
         return {"accounts": 0, "opened": 0, "closed": 0}
     accounts = ensure_bots(settings, database)
+    if only_timeframe is not None:
+        accounts = [account for account in accounts if account.timeframe == only_timeframe]
+    if exclude_timeframe is not None:
+        accounts = [account for account in accounts if account.timeframe != exclude_timeframe]
     if not any(account.enabled for account in accounts):
         with database.session() as session:
             open_positions = session.scalar(
-                select(func.count()).select_from(BotPosition).where(BotPosition.status == "open")
+                select(func.count())
+                .select_from(BotPosition)
+                .where(
+                    BotPosition.status == "open",
+                    BotPosition.account_id.in_([account.id for account in accounts]),
+                )
             )
         if not open_positions:
             return {"accounts": len(accounts), "opened": 0, "closed": 0}
     opened = 0
     closed_before = 0
     with database.session() as session:
-        snapshot = intelligence_snapshot(session, settings, database)
+        snapshots: dict[str, dict[str, Any]] = {}
         for account in accounts:
             account = session.get(BotAccount, account.id)
             if account is None:
@@ -656,9 +731,12 @@ def run_bots(
             if account.enabled:
                 state = _account_state(session, settings, feed, account)
                 open_symbols = {p.symbol for p in state["positions"]}
-                cooldown_start = datetime.now(UTC) - timedelta(
-                    minutes=settings.bots.cooldown_minutes
+                cooldown = (
+                    timedelta(seconds=30)
+                    if account.timeframe == "1s"
+                    else timedelta(minutes=settings.bots.cooldown_minutes)
                 )
+                cooldown_start = datetime.now(UTC) - cooldown
                 recent_closed = set(
                     session.scalars(
                         select(BotPosition.symbol).where(
@@ -668,7 +746,16 @@ def run_bots(
                         )
                     ).all()
                 )
-                candidates = strategy_signals(account.strategy, snapshot, settings)
+                if account.timeframe == "1s":
+                    candidates = tick_scalper_signals(feed, settings)
+                else:
+                    if account.timeframe not in snapshots:
+                        snapshots[account.timeframe] = intelligence_snapshot(
+                            session, settings, database, timeframe=account.timeframe
+                        )
+                    candidates = strategy_signals(
+                        account.strategy, snapshots[account.timeframe], settings
+                    )
                 account.last_scan_at = datetime.now(UTC)
                 account.last_signal_count = len(candidates)
                 # Opposite signal exits
@@ -690,8 +777,12 @@ def run_bots(
                             reason="opposite_signal",
                         )
                         open_symbols.discard(position.symbol)
-                entry_minute = datetime.now(UTC).strftime("%Y%m%d%H%M")
-                if account.last_entry_minute != entry_minute:
+                entry_key = (
+                    datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+                    if account.timeframe == "1s"
+                    else datetime.now(UTC).strftime("%Y%m%d%H%M")
+                )
+                if account.last_entry_minute != entry_key:
                     opened_here = 0
                     for candidate in candidates:
                         if opened_here >= settings.bots.max_new_per_cycle:
@@ -707,7 +798,7 @@ def run_bots(
                             opened += 1
                             opened_here += 1
                     if opened_here:
-                        account.last_entry_minute = entry_minute
+                        account.last_entry_minute = entry_key
             _snapshot(session, settings, feed, account)
     return {"accounts": len(accounts), "opened": opened, "closed": closed_before}
 
@@ -741,13 +832,53 @@ def _bot_detail(
 ) -> dict[str, Any]:
     state = _account_state(session, settings, feed, account)
     stats = _trade_stats(session, account.id)
-    market_rows = queries.futures_market_rows(session, settings)
+    market_rows = queries.futures_market_rows(
+        session,
+        settings,
+        timeframe="1m" if account.timeframe == "1s" else account.timeframe,
+    )
     best_row = max(
         (row for row in market_rows if row.get("technical_score") is not None),
         key=lambda row: float(row["technical_score"]),
         default=None,
     )
     params = STRATEGIES[normalize_strategy_key(account.strategy)]
+    is_tick = account.timeframe == "1s"
+    if is_tick:
+        entry_rule = "1s tick momentum: enter with the last 5–12 mark move (≥0.02%)."
+        stop_rule = "0.15% fixed stop"
+        take_profit_rule = "1R (0.15%)"
+        max_hold = f"{TICK_HOLD_SECONDS} seconds"
+        scan_rule = "every 1 second"
+    else:
+        entry_rules = {
+            "momentum": (
+                f"Momentum: {account.timeframe} technical score ≥ "
+                f"{params.min_technical_long:.2f}, trend not bearish, composite ≥ "
+                f"{params.entry_threshold:.2f}."
+            ),
+            "sentiment": (
+                f"Event & sentiment: {account.timeframe} technical ≥ "
+                f"{params.min_technical_long:.2f} plus news/AI/derivatives boost; "
+                f"score ≥ {params.entry_threshold:.2f}."
+            ),
+            "ensemble": (
+                f"Ensemble: {account.timeframe} technical ≥ "
+                f"{params.min_technical_long:.2f}, P(long) ≥ "
+                f"{params.min_probability_long:.2f} or P(short) ≥ "
+                f"{params.min_probability_short:.2f}, model/technical alignment."
+            ),
+        }
+        entry_rule = entry_rules.get(normalize_strategy_key(account.strategy), "Strategy filters")
+        stop_rule = (
+            f"{params.stop_atr_multiple:.1f}× ATR clamped "
+            f"{params.min_stop_pct * 100:.1f}–{params.max_stop_pct * 100:.1f}%"
+        )
+        take_profit_rule = f"{params.tp_multiple:.1f}R"
+        max_hold = (
+            f"{TIMEFRAME_HOLD_MINUTES.get(account.timeframe, params.time_stop_minutes)} minutes"
+        )
+        scan_rule = "every 5 seconds"
     snapshots = list(
         session.scalars(
             select(BotSnapshot)
@@ -782,6 +913,16 @@ def _bot_detail(
         "strategy": account.strategy,
         "model_version": account.model_version,
         "enabled": account.enabled,
+        "timeframe": account.timeframe,
+        "plan": {
+            "entry": entry_rule,
+            "stop": stop_rule,
+            "take_profit": take_profit_rule,
+            "max_hold": max_hold,
+            "scan": scan_rule,
+            "risk_pct": 0.05 if is_tick else settings.bots.risk_per_trade_pct,
+            "leverage": min(settings.bots.default_leverage, settings.bots.max_leverage),
+        },
         "last_scan_at": account.last_scan_at.isoformat() if account.last_scan_at else None,
         "last_signal_count": account.last_signal_count,
         "best_technical": (
@@ -894,5 +1035,29 @@ def set_bot_enabled(
         return {
             "key": account.key,
             "name": account.name,
+            "enabled": account.enabled,
+        }
+
+
+def set_bot_timeframe(
+    settings: Settings,
+    database: Database,
+    key: str,
+    timeframe: str,
+) -> dict[str, Any] | None:
+    if timeframe not in BOT_TIMEFRAMES:
+        raise ValueError(f"Unsupported timeframe: {timeframe}")
+    ensure_bots(settings, database)
+    with database.session() as session:
+        account = session.scalar(select(BotAccount).where(BotAccount.key == key))
+        if account is None:
+            return None
+        account.timeframe = timeframe
+        account.last_entry_minute = ""
+        session.flush()
+        return {
+            "key": account.key,
+            "name": account.name,
+            "timeframe": account.timeframe,
             "enabled": account.enabled,
         }

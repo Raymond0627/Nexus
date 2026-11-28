@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { getJson, sendJson } from "../api";
 import { useApi } from "../hooks/useApi";
 import type {
+  BotConfigResponse,
   BotSignalsResponse,
   BotSummary,
   BotToggleResponse,
@@ -33,6 +34,7 @@ const TIMEFRAMES = [
   { label: "1m", api: "1m", seconds: 60 },
   { label: "5m", api: "5m", seconds: 300 },
   { label: "15m", api: "15m", seconds: 900 },
+  { label: "30m", api: "30m", seconds: 1800 },
   { label: "1h", api: "1h", seconds: 3600 },
   { label: "4h", api: "4h", seconds: 14400 },
   { label: "1D", api: "1d", seconds: 86400 },
@@ -297,6 +299,25 @@ export function FuturesPaper() {
       await bots.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Bot action failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function changeBotTimeframe(bot: BotSummary, timeframe: string) {
+    setBusy(`bot-timeframe-${bot.key}`);
+    setNotice(null);
+    setActionError(null);
+    try {
+      const result = await sendJson<BotConfigResponse>(
+        `/api/bots/${bot.key}/config`,
+        "PATCH",
+        { timeframe },
+      );
+      setNotice(result.message);
+      await bots.reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not update timeframe");
     } finally {
       setBusy(null);
     }
@@ -751,6 +772,28 @@ export function FuturesPaper() {
                     dot
                   />
                 </div>
+                <div className="futures-bot-config">
+                  <label>
+                    Timeframe
+                    <select
+                      value={bot.timeframe}
+                      disabled={busy !== null}
+                      onChange={(event) => void changeBotTimeframe(bot, event.target.value)}
+                    >
+                      {["1s", "1m", "5m", "15m", "30m", "1h"].map((timeframe) => (
+                        <option key={timeframe} value={timeframe}>{timeframe}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="muted">{bot.plan.scan}</span>
+                </div>
+                <div className="futures-bot-plan">
+                  <div><span>Entry</span><strong>{bot.plan.entry}</strong></div>
+                  <div><span>Stop</span><strong>{bot.plan.stop}</strong></div>
+                  <div><span>Take profit</span><strong>{bot.plan.take_profit}</strong></div>
+                  <div><span>Max hold</span><strong>{bot.plan.max_hold}</strong></div>
+                  <div><span>Risk</span><strong>{bot.plan.risk_pct}% · {bot.plan.leverage}x</strong></div>
+                </div>
                 <div className="futures-bot-metrics">
                   <span>Equity <strong>{money(bot.equity)}</strong></span>
                   <span>
@@ -768,7 +811,7 @@ export function FuturesPaper() {
                   Last scan {formatTime(bot.last_scan_at)} · {bot.last_signal_count} qualifying
                   {bot.enabled && bot.last_signal_count === 0 ? " · waiting for an A+ setup" : ""}
                 </div>
-                {bot.enabled && bot.last_signal_count === 0 && bot.best_technical ? (
+                {bot.enabled && bot.last_signal_count === 0 && bot.best_technical && bot.timeframe !== "1s" ? (
                   <div className="muted table-note">
                     Best tech {bot.best_technical.symbol} {bot.best_technical.score.toFixed(2)} / needs{" "}
                     {bot.best_technical.required.toFixed(2)} · score ≥{" "}
@@ -782,7 +825,7 @@ export function FuturesPaper() {
                   <div className="table-wrap">
                     <table>
                       <thead>
-                        <tr><th>Asset</th><th>Side</th><th>Entry</th><th>Mark</th><th>uPnL</th></tr>
+                        <tr><th>Asset</th><th>Side</th><th>Entry</th><th>Mark</th><th>Stop</th><th>TP</th><th>uPnL</th></tr>
                       </thead>
                       <tbody>
                         {bot.open_positions.slice(0, 5).map((position) => (
@@ -791,6 +834,8 @@ export function FuturesPaper() {
                             <td>{titleCase(position.side)}</td>
                             <td className="numeric">{formatPrice(position.entry_price)}</td>
                             <td className="numeric">{formatPrice(position.mark_price)}</td>
+                            <td className="numeric">{formatPrice(position.stop_price)}</td>
+                            <td className="numeric">{formatPrice(position.take_profit_price)}</td>
                             <td className={`numeric ${position.unrealized_pnl >= 0 ? "positive" : "negative"}`}>
                               {money(position.unrealized_pnl)}
                             </td>

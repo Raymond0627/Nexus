@@ -125,6 +125,13 @@ or stop each bot, see its open positions and equity, and load the bot's current
 top signal into the manual futures ticket with **Use top signal**. The bots keep
 their own accounts; the manual ticket stays separate.
 
+Each bot has a **timeframe selector**: `1s`, `1m`, `5m`, `15m`, `30m`, or `1h`.
+The card shows the plan: entry rule, stop, take-profit, maximum hold, risk,
+leverage, and scan cadence. `1s` is a tick-momentum scalper; `1m` and higher
+use the selected timeframe's candles. The `1s` runner scans every second; the
+candle runners scan every 15 seconds and refresh their candles every two
+minutes.
+
 | Model | Inputs | Holdout replay (Nov 23–28, 2026) |
 |---|---|---|
 | Momentum Rules | Technical, derivatives, breadth, live depth | +3.21%, 47.5% win rate, PF 1.34 |

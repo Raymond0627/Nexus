@@ -227,20 +227,23 @@ def market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
     return copy.deepcopy(rows)
 
 
-def futures_market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
-    """Technical rows for the paper-futures watchlist on the fast timeframe."""
+def futures_market_rows(
+    session: Session, settings: Settings, *, timeframe: str | None = None
+) -> list[dict[str, Any]]:
+    """Technical rows for the paper-futures watchlist on a chosen timeframe."""
     if not settings.futures.enabled:
         return []
+    requested = timeframe or settings.futures.timeframe
     symbols = set(settings.futures.symbols) or None
     key = (
-        f"futures|{session.get_bind().url}|{settings.futures.timeframe}|"
+        f"futures|{session.get_bind().url}|{requested}|"
         f"{','.join(sorted(symbols)) if symbols else 'ALL'}"
     )
     if settings.app.environment == "test":
         return _compute_market_rows(
             session,
             settings,
-            timeframe=settings.futures.timeframe,
+            timeframe=requested,
             symbols=symbols,
         )
     now = time.monotonic()
@@ -251,7 +254,7 @@ def futures_market_rows(session: Session, settings: Settings) -> list[dict[str, 
     rows = _compute_market_rows(
         session,
         settings,
-        timeframe=settings.futures.timeframe,
+        timeframe=requested,
         symbols=symbols,
     )
     with _MARKET_ROWS_LOCK:

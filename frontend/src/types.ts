@@ -687,6 +687,16 @@ export interface BotSummary {
   strategy: string;
   model_version: string | null;
   enabled: boolean;
+  timeframe: string;
+  plan: {
+    entry: string;
+    stop: string;
+    take_profit: string;
+    max_hold: string;
+    scan: string;
+    risk_pct: number;
+    leverage: number;
+  };
   last_scan_at: string | null;
   last_signal_count: number;
   best_technical: { symbol: string; score: number; required: number; entry_threshold: number } | null;
@@ -801,4 +811,10 @@ export interface BotSignalsResponse {
   name: string;
   count: number;
   signals: BotSignal[];
+}
+
+export interface BotConfigResponse {
+  ok: boolean;
+  message: string;
+  bot: { key: string; name: string; timeframe: string; enabled: boolean };
 }
