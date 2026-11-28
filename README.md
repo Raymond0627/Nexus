@@ -7,7 +7,7 @@ portfolio-monitoring platform. Built from the NEXUS complete project blueprint
 **Paper trading only. Live order placement is disabled in configuration and
 enforced by the application. Nothing here is financial advice.**
 
-## Current build: Phase 0–8
+## Current build: Phase 0–14 (Phase 15 observation pending)
 
 | Phase | Status |
 |---|---|
@@ -20,8 +20,15 @@ enforced by the application. Nothing here is financial advice.**
 | 6 — Derivatives: Binance public funding, OI, positioning | Done |
 | 7 — Social intelligence | Not yet — free Reddit RSS is rate-limited |
 | 8 — Macro: free DXY / S&P 500 / US 10Y proxies | Done |
-| 9 — AI router + Obsidian | AI router implemented; Obsidian client + event-note writer ready |
-| 10–17 — Quant model, risk/strategy, paper execution, 7-day gate | Not yet |
+| 9 — AI router + Obsidian research memory | Router, event notes, daily report implemented; vault key not set |
+| 10 — Prediction model | Done: triple-barrier + XGBoost, walk-forward, calibration, event study |
+| 11 — Signal + risk engine | Done: aggregation, no-trade state, sizing, exposure, correlation, kill switch |
+| 12 — Paper execution | Done: manual approvals, fills, fees/slippage, positions, ledger |
+| 13 — Dashboard completion | Done: predictions, model lab, backtesting, paper, portfolio, research |
+| 14 — QA and integration | Done: tests, Ruff, build, API contract checks |
+| 15 — Seven-day paper observation | Pending; requires a real, continuous seven-day run |
+
+No live order placement exists. Phase 15 is a time gate and cannot be compressed.
 
 ## Stack
 
@@ -61,13 +68,18 @@ public market data works without any key.
 .\.venv\Scripts\python.exe -m nexus.cli onchain
 .\.venv\Scripts\python.exe -m nexus.cli derivatives
 .\.venv\Scripts\python.exe -m nexus.cli macro
+.\.venv\Scripts\python.exe -m nexus.cli train --horizon 8 --threshold 0.55
+.\.venv\Scripts\python.exe -m nexus.cli signals --limit 12
+.\.venv\Scripts\python.exe -m nexus.cli risk
 .\.venv\Scripts\python.exe -m nexus.cli obsidian-health
 ```
 
 `obsidian-note --event-id <id>` writes one event into `02-News-Events/` in the
-configured vault. The Local REST API plugin's self-signed HTTPS certificate is
-accepted only on loopback (`verify_tls: false`); use the HTTP port 27123 if you
-prefer not to disable certificate verification.
+configured vault, and `obsidian-daily` writes `01-Daily/<date>.md`.
+`daily-preview` renders the same note without writing. The Local REST API
+plugin's self-signed HTTPS certificate is accepted only on loopback
+(`verify_tls: false`); use the HTTP port 27123 if you prefer not to disable
+certificate verification.
 
 Or run the data bootstrap:
 
@@ -84,12 +96,16 @@ Current local dataset (at time of build):
 - **42 futures-covered assets** with funding/OI/positioning
 - **8 on-chain metrics** for BTC/ETH
 - **3 macro series** (DXY, S&P 500, US 10Y)
+- **1 XGBoost model run** with 44 latest predictions, 30 features, holdout and
+  walk-forward metrics, calibration bins, feature importance, and a cost-aware
+  holdout event study
 
 Data lands in:
 
 - `data/database/nexus.sqlite` — operational SQLite tables
 - `data/parquet/candles/<SYMBOL>/<timeframe>.parquet` — full candle history
 - `data/parquet/features/<SYMBOL>/<timeframe>.parquet` — engineered features
+- `artifacts/models/` — joblib model artifacts (git-ignored)
 - `data/raw/` — timestamped provider snapshots and CoinGecko cache
 - `data/processed/universe.json` and `feature_summary.json`
 
@@ -133,20 +149,29 @@ scripts\run_tests.bat
 
 The React dashboard is a clean, light-first workstation:
 
-- **Overview** — virtual equity, paper P&L placeholders, market regime breadth,
-  top technical scores, latest news, six-engine status, data health, events.
+- **Overview** — live paper equity and P&L, market regime breadth, top technical
+  scores, latest news, engine status, data health, events.
 - **Markets** — searchable/filterable universe with price, 24h change, volume,
   spread, trend regime, volatility regime, technical score, bias.
 - **Asset Detail** — price/EMA chart, 1h/4h/1d switch, RSI, MACD, ATR%, ADX,
   technical read, contradictions/invalidation notes, liquidity snapshot.
 - **Intelligence** — engine cards plus live derivatives, news, on-chain, macro,
   and technical panels.
+- **AI Predictions** — sorted long probabilities, model gate, feature time, and
+  a clear no-trade outcome when nothing clears the threshold.
 - **Newsroom** — free RSS timeline, filters, event detail with verified facts,
   AI interpretation, uncertainties, credibility, provenance.
+- **Paper Trading** — manual approval queue, signal queue, simulated fills,
+  open positions, check-stops action, and order log.
+- **Portfolio & Risk** — risk gates, configured limits, kill switch, equity
+  curve, open exposure, and unrealized P&L.
+- **Backtesting** — holdout event study, costs, win rate, drawdown, trade list,
+  and explicit methodology limitations.
+- **Model Lab** — model registry, feature importance, calibration, walk-forward
+  folds, and the versioned feature set.
+- **Research Memory** — Obsidian connection status, rendered daily note, note
+  folders, and the exact write commands.
 - **System Health** — database coverage, freshness, providers, engines, warnings.
-
-The remaining navigation entries are visible but explicitly disabled with their
-target phase. No mock data is shown for them.
 
 ## API
 
@@ -165,9 +190,24 @@ target phase. No mock data is shown for them.
 | `GET /api/intelligence/derivatives` | Funding, OI, long/short, taker ratio |
 | `GET /api/intelligence/onchain` | BTC/ETH on-chain metrics |
 | `GET /api/intelligence/macro` | DXY/SPX/US10Y proxies and risk regime |
+| `GET /api/intelligence/predictions` | Latest model run, predictions, metrics, calibration |
+| `GET /api/intelligence/signals` | Aggregated long/watch/avoid signals + risk gates |
+| `GET /api/risk/status` | Account valuation, limits, exposure, and gate checks |
+| `GET /api/risk/kill-switch` | Kill-switch state and file path |
+| `POST /api/risk/kill-switch` | Enable/clear the local STOP file |
+| `GET /api/paper/account` | Cash, equity, positions, orders, equity curve |
+| `POST /api/paper/orders` | Create a pending paper order |
+| `POST /api/paper/orders/{id}/approve` | Fill a pending order at price + slippage |
+| `POST /api/paper/orders/{id}/reject` | Reject a pending order |
+| `POST /api/paper/orders/from-signal` | Size a tradeable signal into a pending order |
+| `POST /api/paper/positions/{id}/close` | Close an open paper position |
+| `POST /api/paper/check-stops` | Evaluate and close positions below their stop |
+| `GET /api/research/preview` | Render the daily Obsidian note without writing |
 | `GET /api/system/events` | Recent pipeline events |
 
-All endpoints are read-only. There is no order endpoint.
+The market/intelligence endpoints are read-only. The only mutating endpoints are
+paper-account simulation, the local kill switch, and Obsidian writes triggered by
+CLI. There is no live exchange order endpoint.
 
 ## Intelligence engines
 
@@ -205,7 +245,54 @@ Free Yahoo Finance chart proxies for DXY, S&P 500, and US 10Y yield. A simple
 risk-on/risk-off/mixed regime is derived from SPX and DXY daily changes.
 Correlation is not causation.
 
-## AI provider
+## Prediction model
+
+- Labels: long-only triple barrier. Upper barrier first = 1; lower barrier first
+  or expiry = 0. The lower barrier wins ties, which is conservative.
+- Features: 30 causal technical, regime, time-of-day/day-of-week, and distance
+  features. Minimum barrier is 0.6%, scaled up by 1.5× ATR%.
+- Model: XGBoost binary classifier, deterministic random state, chronological
+  holdout, expanding-window walk-forward folds, probability calibration bins,
+  and feature importance.
+- The probability gate defaults to 0.55. Low recall is expected; the model is
+  deliberately selective and is not a profitability claim.
+- Holdout event study deducts round-trip fees and slippage from non-overlapping
+  trades per asset. It is a trade-sequence estimate, not a portfolio simulation.
+
+## Signal and risk engine
+
+- Weighted composite: technical 40%, model 30%, news 20%, derivatives 10%.
+  Missing inputs are excluded and the remaining weights are renormalized.
+- Long requires model confirmation (`side=long` and probability above gate) plus
+  a positive composite. `watch` and `avoid` never become orders.
+- Hard gates: kill switch, daily loss limit, maximum open positions, maximum
+  exposure, stale/missing market data, spread, liquidity, duplicate position,
+  duplicate pending order, and pairwise daily-return correlation above 0.85.
+- Position size: equity × risk-per-trade, divided by ATR-based stop distance,
+  capped by maximum stake and available cash. A stop is always attached.
+- Kill switch: `data/STOP_TRADING`. Creating the file or using the API blocks new
+  paper orders immediately; clearing it re-enables the approval queue.
+
+## Paper execution
+
+- Every order starts as `pending` and requires a second manual approval.
+- Fill price uses the latest public mid price plus configured slippage; both sides
+  pay the configured fee. Positions, fills, realized P&L, fees, and portfolio
+  snapshots are persisted in SQLite.
+- The scheduler checks stops and records an equity point every five minutes.
+- No exchange credentials, withdrawal permissions, or live order calls exist.
+
+## Obsidian research memory
+
+- Event notes: `02-News-Events/<date>/<date>-<slug>.md`, with frontmatter,
+  verified facts, interpretation, affected assets, uncertainties, source, and
+  outcome follow-up.
+- Daily notes: `01-Daily/<date>.md`, with regime, portfolio, risk gates, top
+  signals, model metrics, high-impact news, data health, and follow-ups.
+- Both the HTTPS (27124) and HTTP (27123) loopback endpoints are supported. The
+  API key must be in `.env`; no key is committed.
+
+
 
 The AI router supports **OpenCode Go** (primary) and direct DeepSeek (fallback).
 `variant` is treated as a model variant; the configured model string is
@@ -231,8 +318,11 @@ latency, token usage, and failure logs are persisted in SQLite.
 - No exchange trading credentials are used or stored.
 - API/dashboard bind to `127.0.0.1`.
 - `.env` is git-ignored; secrets are never returned by the API.
-- Read-only intelligence endpoints only; no order execution exists in Phase 0–8.
-- Manual approval is the design for future simulated entries (Phase 12).
+- Only paper orders exist. Live order placement and leverage are rejected at
+  startup and are not implemented anywhere in the codebase.
+- Manual approval is mandatory; there is no auto-fill path.
+- The kill switch, daily loss limit, position cap, exposure cap, and correlation
+  gate are enforced in the execution path, not only in the UI.
 
 ## Database migrations
 
@@ -260,10 +350,13 @@ src/nexus/
   ingestion/               universe, candles, news, derivatives, on-chain, macro
   storage/                 models, database, repositories
   intelligence/technical/  indicators, features, regimes
+  intelligence/signals.py  cross-engine aggregation and risk gates
+  quant/                   dataset labels, XGBoost, backtest, registry
+  execution/paper.py       approvals, fills, positions, stops, ledger
+  reporting/               Obsidian event notes and daily report
   ai/                      OpenCode Go/DeepSeek clients, router, prompts
   api/                     FastAPI app, routes, schemas, queries
-  cli.py                   init-db, refresh-universe, download, features,
-                           news, derivatives, onchain, macro, health
+  cli.py                   data, news, model, signals, risk, Obsidian commands
 frontend/                  React/Vite dashboard
 migrations/                Alembic
 tests/                     offline pytest suite
@@ -276,33 +369,40 @@ scripts/                   Windows launchers
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current suite: **43 passed**. It covers settings/safety, universe filtering,
+Current suite: **49 passed**. It covers settings/safety, universe filtering,
 candle validation, indicators and causality, feature regressions,
 multi-timeframe no-look-ahead, news RSS/dedupe/clustering/taxonomy, derivatives
-and on-chain/macro adapters, API contracts (including news), and mocked
-AI/Obsidian clients.
+and on-chain/macro adapters, API contracts, paper-order lifecycle, rejection,
+kill switch, signal aggregation, triple-barrier labels, the cost-aware event
+study, the daily Obsidian report, and mocked AI/Obsidian clients.
+
+Latest model run: holdout ROC AUC ≈ 0.595, Brier ≈ 0.201. The event study is
+reported with its limitations; it is not a promise of returns.
 
 ## Known limitations
 
 - Phase 7 social is not implemented; free Reddit RSS is currently rate-limited
   and no paid social API is allowed.
-- Phase 10–12 (quant prediction, risk/strategy, paper execution) are not built
-  yet. The UI marks those routes as future phases.
+- The prediction holdout AUC is modest (≈0.60). The model is a research baseline,
+  not an edge. The event study is optimistic because cross-asset trades can
+  overlap and funding/impact are not modelled.
 - On-chain coverage is BTC/ETH only with free providers.
 - Macro proxies from Yahoo are context, not a real-time licensed feed.
 - The crypto universe is filtered by CoinGecko's public coin list. If CoinGecko
   is unavailable, the static exclusion list is used.
-- AI requires an OpenCode Go base URL plus a full key in `.env`.
-- Seven-day paper observation and live readiness are future phases. Nothing
-  here can place a real order.
+- AI requires an OpenCode Go base URL plus a full key in `.env`. AI is optional;
+  the rules pipeline and dashboard do not depend on it.
+- Obsidian writes require the Local REST API key in `.env`. The researched
+  folder structure is recommended, not enforced.
+- Seven-day paper observation is not complete. Phase 15 requires a real
+  continuous run and cannot be compressed. Nothing here can place a real order.
 
 ## Next phases
 
-1. Phase 7 — compliant free social adapter with caching and rate-limit handling.
-2. Phase 9 — Obsidian note templates and vault write path.
-3. Phase 10 — triple-barrier labels, baseline/XGBoost, walk-forward, calibration.
-4. Phase 11 — signal aggregation, no-trade state, risk gates, kill switch.
-5. Phase 12 — paper execution, approvals, fills, fees/slippage, ledger.
-6. Phase 13–15 — dashboard completion, QA, seven-day observation.
+1. Phase 7 — add a compliant free social adapter if a stable source is available.
+2. Phase 15 — run the paper system continuously for seven real days, then review
+   uptime, signal quality, drawdown, fees, and operational incidents.
+3. Post-gate — only after the observation record is complete, evaluate whether
+   richer features or calibration improve out-of-sample performance.
 
 See the blueprint document for the full specification.

@@ -54,7 +54,14 @@ class TradingConfig(BaseModel):
     leverage_enabled: bool = False
     max_open_positions: int = Field(default=3, ge=1, le=20)
     risk_per_trade_pct: float = Field(default=0.5, gt=0, le=10)
+    max_stake_pct: float = Field(default=25.0, gt=0, le=100)
     daily_loss_limit_pct: float = Field(default=2.0, gt=0, le=50)
+    max_total_exposure_pct: float = Field(default=75.0, gt=0, le=100)
+    max_correlation: float = Field(default=0.85, gt=0, le=1)
+    min_signal_strength: float = Field(default=0.15, ge=0, le=1)
+    fee_pct: float = Field(default=0.1, ge=0, le=5)
+    slippage_bps: float = Field(default=5.0, ge=0, le=100)
+    kill_switch_file: str = "data/STOP_TRADING"
 
     @model_validator(mode="after")
     def _paper_only(self) -> TradingConfig:

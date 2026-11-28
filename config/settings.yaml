@@ -18,7 +18,14 @@ trading:
   leverage_enabled: false
   max_open_positions: 3
   risk_per_trade_pct: 0.5
+  max_stake_pct: 25
   daily_loss_limit_pct: 2.0
+  max_total_exposure_pct: 75
+  max_correlation: 0.85
+  min_signal_strength: 0.15
+  fee_pct: 0.1
+  slippage_bps: 5
+  kill_switch_file: data/STOP_TRADING
 
 providers:
   binance_base_url: https://api.binance.com

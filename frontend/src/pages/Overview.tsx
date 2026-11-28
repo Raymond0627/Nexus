@@ -43,8 +43,8 @@ export function Overview() {
           <div className="eyebrow">MARKET OVERVIEW</div>
           <h1>One workspace for market intelligence</h1>
           <p className="muted">
-            Technical intelligence is live. News, on-chain, derivatives, social, and macro
-            engines are the next phases.
+            Five intelligence engines, a calibrated prediction baseline, and a manual-approval
+            paper simulator in one local workspace.
           </p>
         </div>
         <div className="heading-actions">
@@ -64,7 +64,7 @@ export function Overview() {
         <StatCard
           label="Today's P&L"
           value={formatPercent(account.today_pnl_pct)}
-          hint="No paper trades yet"
+          hint="Paper account, marked to latest ticker"
           tone={account.today_pnl_pct >= 0 ? "positive" : "negative"}
         />
         <StatCard
@@ -75,7 +75,7 @@ export function Overview() {
         <StatCard
           label="Max drawdown"
           value={formatPercent(account.max_drawdown_pct)}
-          hint="Measured once paper execution begins"
+          hint="Paper equity curve"
         />
       </div>
 

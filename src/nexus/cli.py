@@ -27,7 +27,10 @@ from nexus.ingestion.universe import (
     load_universe_json,
     save_universe_json,
 )
+from nexus.intelligence.signals import aggregate_signals, risk_checks
 from nexus.intelligence.technical.features import compute_features, summarize
+from nexus.quant.model import train_and_predict
+from nexus.reporting.daily import render_daily_report, write_daily_report
 from nexus.reporting.notes import write_event_note
 from nexus.storage.db import Database
 from nexus.storage.models import NewsEvent, NewsEventAsset
@@ -325,6 +328,82 @@ def command_obsidian_note(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def command_train(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    stats = train_and_predict(
+        settings,
+        database,
+        horizon=args.horizon,
+        threshold=args.threshold,
+    )
+    database.dispose()
+    print(json.dumps(stats, indent=2, default=str))
+    return 0
+
+
+def command_obsidian_daily(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    try:
+        try:
+            with _obsidian_client(settings, getattr(args, "base_url", None)) as client:
+                path = write_daily_report(client, settings, database)
+        except (ObsidianError, ValueError) as exc:
+            print(f"[obsidian] {exc}")
+            return 2
+    finally:
+        database.dispose()
+    print(f"[obsidian] wrote {path}")
+    return 0
+
+
+def command_signals(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    try:
+        with database.session() as session:
+            result = aggregate_signals(session, settings, limit=args.limit)
+    finally:
+        database.dispose()
+    print(json.dumps(result, indent=2, default=str))
+    return 0
+
+
+def command_risk(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    try:
+        with database.session() as session:
+            checks, account, positions = risk_checks(session, settings)
+    finally:
+        database.dispose()
+    print(
+        json.dumps(
+            {
+                "checks": checks,
+                "account": account,
+                "open_symbols": [position.symbol for position in positions],
+            },
+            indent=2,
+            default=str,
+        )
+    )
+    return 0
+
+
+def command_daily_preview(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    try:
+        path, markdown = render_daily_report(settings, database)
+    finally:
+        database.dispose()
+    if args.write:
+        resolved = settings.resolve_path(str(path))
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(markdown, encoding="utf-8")
+        print(f"[daily] wrote {resolved}")
+    else:
+        print(markdown)
+    return 0
+
+
 def command_bootstrap(settings: Settings, args: argparse.Namespace) -> int:
     for command, namespace in (
         (command_init_db, args),
@@ -363,6 +442,20 @@ def build_parser() -> argparse.ArgumentParser:
     obsidian_note = sub.add_parser("obsidian-note", help="Write one news event to the vault")
     obsidian_note.add_argument("--event-id", required=True)
     obsidian_note.add_argument("--base-url", default=None, help="Override API base URL")
+    obsidian_daily = sub.add_parser("obsidian-daily", help="Write the daily report to the vault")
+    obsidian_daily.add_argument("--base-url", default=None, help="Override API base URL")
+
+    signals = sub.add_parser("signals", help="Print the aggregated signal table")
+    signals.add_argument("--limit", type=int, default=12)
+    sub.add_parser("risk", help="Print paper-account risk gates")
+    daily_preview = sub.add_parser("daily-preview", help="Render the daily report in Markdown")
+    daily_preview.add_argument(
+        "--write", action="store_true", help="Write the report into the project"
+    )
+
+    train = sub.add_parser("train", help="Train the XGBoost prediction baseline")
+    train.add_argument("--horizon", type=int, default=8, help="Forward horizon in candles")
+    train.add_argument("--threshold", type=float, default=0.55, help="Long probability threshold")
 
     download = sub.add_parser("download", help="Download historical candles")
     download.add_argument("--days", type=int, default=None)
@@ -410,6 +503,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "macro": command_macro,
         "obsidian-health": command_obsidian_health,
         "obsidian-note": command_obsidian_note,
+        "obsidian-daily": command_obsidian_daily,
+        "signals": command_signals,
+        "risk": command_risk,
+        "daily-preview": command_daily_preview,
+        "train": command_train,
         "bootstrap": command_bootstrap,
     }
     try:

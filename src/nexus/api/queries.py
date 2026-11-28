@@ -37,7 +37,7 @@ from nexus.storage.repositories import (
     recent_events,
 )
 
-PHASE = "Phase 0–4"
+PHASE = "Phase 9–14"
 ENGINE_DEFINITIONS = [
     ("technical", "Technical", "active", "Phase 3", "Indicators, regimes, and technical score."),
     ("news", "News", "planned", "Phase 4", "Event extraction, credibility, and asset mapping."),
@@ -51,6 +51,27 @@ ENGINE_DEFINITIONS = [
     ),
     ("social", "Social", "planned", "Phase 7", "Mention velocity and manipulation flags."),
     ("macro", "Macro", "planned", "Phase 8", "Rates, inflation, DXY, and risk regimes."),
+    (
+        "prediction",
+        "Prediction",
+        "available",
+        "Phase 10",
+        "Triple-barrier XGBoost with walk-forward evaluation.",
+    ),
+    (
+        "risk",
+        "Risk Engine",
+        "active",
+        "Phase 11",
+        "Composite signals, sizing, exposure, correlation, and kill switch.",
+    ),
+    (
+        "paper",
+        "Paper Execution",
+        "available",
+        "Phase 12",
+        "Manual approvals, simulated fills, stops, and ledger.",
+    ),
 ]
 
 
@@ -144,7 +165,7 @@ def engine_statuses(
             "name": "Obsidian",
             "status": "configured" if obsidian_configured else "not_configured",
             "phase": "Phase 9",
-            "detail": "Local research vault connector; no notes written yet.",
+            "detail": "Local research vault connector with event and daily notes.",
         }
     )
     return rows
@@ -191,6 +212,7 @@ def market_rows(session: Session, settings: Settings) -> list[dict[str, Any]]:
                 "trend_regime": summary["trend_regime"],
                 "volatility_regime": summary["volatility_regime"],
                 "technical_score": summary["technical_score"],
+                "atr_pct": summary["atr_pct"],
                 "bias": summary["bias"],
                 "last_candle": summary["last_candle"],
             }
@@ -570,7 +592,7 @@ def health(
                 "name": "Obsidian Local REST API",
                 "configured": secrets.has_obsidian,
                 "status": "configured" if secrets.has_obsidian else "not_configured",
-                "detail": "Vault connector arrives in Phase 9.",
+                "detail": "Event notes and daily research reports via loopback REST.",
             },
         ],
         "engines": engine_statuses(

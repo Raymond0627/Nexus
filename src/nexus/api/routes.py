@@ -13,6 +13,8 @@ from nexus.api.schemas import (
     CandlesResponse,
     DerivativesResponse,
     EventRow,
+    KillSwitchRequest,
+    KillSwitchResponse,
     MacroResponse,
     MarketsResponse,
     MetaResponse,
@@ -21,11 +23,22 @@ from nexus.api.schemas import (
     NewsListResponse,
     OnchainResponse,
     OverviewResponse,
+    PaperAccountResponse,
+    PaperActionResponse,
+    PaperOrderRequest,
+    PredictionsResponse,
+    ResearchPreviewResponse,
+    RiskStatusResponse,
+    SignalOrderRequest,
+    SignalsResponse,
     SystemHealth,
     TechnicalIntelligenceResponse,
 )
 from nexus.core.settings import Settings, get_secrets
-from nexus.storage.repositories import get_asset
+from nexus.execution import paper as paper_engine
+from nexus.execution.paper import PaperError
+from nexus.intelligence import signals as signal_engine
+from nexus.storage.repositories import add_event, get_asset
 
 router = APIRouter()
 
@@ -88,14 +101,15 @@ def get_overview(
         key=lambda row: row["technical_score"],
         reverse=True,
     )[:5]
+    account_state = paper_engine.account_state(session, settings)
     account = {
         "paper_mode": settings.trading.mode == "paper",
         "starting_balance": settings.trading.starting_balance,
-        "equity": settings.trading.starting_balance,
-        "today_pnl_pct": 0.0,
-        "open_positions": 0,
+        "equity": account_state["equity"],
+        "today_pnl_pct": account_state["today_pnl_pct"],
+        "open_positions": account_state["open_positions"],
         "max_open_positions": settings.trading.max_open_positions,
-        "max_drawdown_pct": 0.0,
+        "max_drawdown_pct": account_state["max_drawdown_pct"],
         "manual_approval_required": settings.trading.manual_approval_required,
     }
     return {
@@ -264,3 +278,240 @@ def get_macro_intelligence(
     session: Session = Depends(get_session),
 ) -> dict:
     return queries.macro_summary(session)
+
+
+@router.get("/intelligence/predictions", response_model=PredictionsResponse)
+def get_predictions(request: Request) -> dict:
+    from nexus.quant.model import latest_predictions
+
+    result = latest_predictions(request.app.state.database)
+    return {
+        "as_of": queries.as_of(),
+        "model": result["model"],
+        "count": len(result["rows"]),
+        "rows": result["rows"],
+    }
+
+
+def _paper_state(request: Request, session: Session) -> dict:
+    return paper_engine.account_state(session, get_settings_from_app(request))
+
+
+@router.get("/intelligence/signals", response_model=SignalsResponse)
+def get_signals(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    return signal_engine.aggregate_signals(session, get_settings_from_app(request))
+
+
+@router.get("/risk/status", response_model=RiskStatusResponse)
+def get_risk_status(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    checks, account, positions = signal_engine.risk_checks(session, settings)
+    path = settings.resolve_path(settings.trading.kill_switch_file)
+    return {
+        "as_of": queries.as_of(),
+        "kill_switch_active": path.exists(),
+        "kill_switch_path": str(path),
+        "checks": checks,
+        "account": account,
+        "limits": {
+            "risk_per_trade_pct": settings.trading.risk_per_trade_pct,
+            "max_stake_pct": settings.trading.max_stake_pct,
+            "daily_loss_limit_pct": settings.trading.daily_loss_limit_pct,
+            "max_open_positions": settings.trading.max_open_positions,
+            "max_total_exposure_pct": settings.trading.max_total_exposure_pct,
+            "max_correlation": settings.trading.max_correlation,
+            "fee_pct": settings.trading.fee_pct,
+            "slippage_bps": settings.trading.slippage_bps,
+        },
+        "open_symbols": [position.symbol for position in positions],
+    }
+
+
+@router.get("/risk/kill-switch", response_model=KillSwitchResponse)
+def get_kill_switch(request: Request) -> dict:
+    settings = get_settings_from_app(request)
+    path = settings.resolve_path(settings.trading.kill_switch_file)
+    active = path.exists()
+    return {
+        "as_of": queries.as_of(),
+        "active": active,
+        "path": str(path),
+        "message": "Kill switch active" if active else "Kill switch inactive",
+    }
+
+
+@router.post("/risk/kill-switch", response_model=KillSwitchResponse)
+def set_kill_switch(
+    payload: KillSwitchRequest,
+    request: Request,
+) -> dict:
+    settings = get_settings_from_app(request)
+    result = signal_engine.set_kill_switch(settings, active=payload.active)
+    with request.app.state.database.session() as session:
+        add_event(
+            session,
+            component="risk",
+            severity="warning" if payload.active else "info",
+            event_type="kill_switch",
+            message=(
+                "Paper trading halted by the manual kill switch"
+                if payload.active
+                else "Paper trading kill switch cleared"
+            ),
+        )
+    return {
+        "as_of": queries.as_of(),
+        "active": result["active"],
+        "path": result["path"],
+        "message": "Kill switch active" if result["active"] else "Kill switch inactive",
+    }
+
+
+@router.post("/paper/orders/from-signal", response_model=PaperActionResponse)
+def create_order_from_signal(
+    payload: SignalOrderRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    settings = get_settings_from_app(request)
+    signal = signal_engine.signal_for_symbol(session, settings, payload.symbol)
+    if signal is None:
+        raise HTTPException(status_code=404, detail=f"No signal for {payload.symbol}")
+    if not signal["tradeable"]:
+        reason = signal["blockers"][0] if signal["blockers"] else f"Signal is {signal['side']}"
+        raise HTTPException(status_code=400, detail=f"Signal is not tradeable: {reason}")
+    try:
+        order = paper_engine.create_order(
+            session,
+            settings,
+            symbol=signal["symbol"],
+            stake=signal["stake"],
+            stop_price=signal["stop_price"],
+            origin="signal",
+        )
+    except PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": (f"Signal order {order.id} for {order.symbol} is pending manual approval"),
+        "account": _paper_state(request, session),
+    }
+
+
+@router.get("/research/preview", response_model=ResearchPreviewResponse)
+def get_research_preview(request: Request) -> dict:
+    from nexus.reporting.daily import render_daily_report
+
+    settings = get_settings_from_app(request)
+    path, markdown = render_daily_report(settings, request.app.state.database)
+    secrets = get_secrets()
+    return {
+        "as_of": queries.as_of(),
+        "obsidian_configured": secrets.has_obsidian,
+        "vault": settings.obsidian.vault,
+        "base_url": secrets.obsidian_base_url or settings.obsidian.base_url,
+        "note_path": str(path),
+        "markdown": markdown,
+    }
+
+
+@router.get("/paper/account", response_model=PaperAccountResponse)
+def get_paper_account(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    return _paper_state(request, session)
+
+
+@router.post("/paper/orders", response_model=PaperActionResponse)
+def create_paper_order(
+    payload: PaperOrderRequest,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        order = paper_engine.create_order(
+            session,
+            get_settings_from_app(request),
+            symbol=payload.symbol,
+            stake=payload.stake,
+            stop_price=payload.stop_price,
+        )
+    except PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Order {order.id} is pending manual approval",
+        "account": _paper_state(request, session),
+    }
+
+
+@router.post("/paper/orders/{order_id}/approve", response_model=PaperActionResponse)
+def approve_paper_order(
+    order_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        position = paper_engine.approve_order(session, get_settings_from_app(request), order_id)
+    except PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Order {order_id} filled as position {position.id}",
+        "account": _paper_state(request, session),
+    }
+
+
+@router.post("/paper/orders/{order_id}/reject", response_model=PaperActionResponse)
+def reject_paper_order(
+    order_id: int,
+    request: Request,
+    reason: str = Query(default="Rejected by user", max_length=200),
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        paper_engine.reject_order(session, order_id, reason)
+    except PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Order {order_id} rejected",
+        "account": _paper_state(request, session),
+    }
+
+
+@router.post("/paper/positions/{position_id}/close", response_model=PaperActionResponse)
+def close_paper_position(
+    position_id: int,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    try:
+        position = paper_engine.close_position(session, get_settings_from_app(request), position_id)
+    except PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "message": f"Position {position_id} closed at {position.exit_price:.6f}",
+        "account": _paper_state(request, session),
+    }
+
+
+@router.post("/paper/check-stops", response_model=PaperActionResponse)
+def check_paper_stops(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    stopped = paper_engine.check_stops(session, get_settings_from_app(request))
+    return {
+        "ok": True,
+        "message": f"{stopped} position(s) closed by stop",
+        "account": _paper_state(request, session),
+    }

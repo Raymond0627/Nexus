@@ -14,6 +14,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from nexus.adapters.exchanges.binance import BinancePublicClient
 from nexus.ai.router import NewsAIAnalyzer
 from nexus.core.settings import Settings
+from nexus.execution.paper import check_stops, record_portfolio_snapshot
 from nexus.ingestion.derivatives import refresh_derivatives
 from nexus.ingestion.macro import refresh_macro
 from nexus.ingestion.news import run_news_cycle
@@ -98,6 +99,16 @@ class MarketScheduler:
                 max_instances=1,
                 coalesce=True,
             )
+        self.scheduler.add_job(
+            self.maintain_paper_portfolio,
+            trigger="interval",
+            minutes=5,
+            id="maintain_paper_portfolio",
+            replace_existing=True,
+            next_run_time=datetime.now(UTC) + timedelta(seconds=45),
+            max_instances=1,
+            coalesce=True,
+        )
         self.scheduler.start()
         self._started = True
         logger.info(
@@ -237,3 +248,17 @@ class MarketScheduler:
                     message=f"Macro refresh failed: {exc}",
                 )
             return {"series": 0, "missing": 0}
+
+    def maintain_paper_portfolio(self) -> dict[str, float]:
+        """Check paper stops and persist an equity point every few minutes."""
+        with self.database.session() as session:
+            stopped = check_stops(session, self.settings)
+            state = record_portfolio_snapshot(session, self.settings)
+            if stopped:
+                add_event(
+                    session,
+                    component="paper_execution",
+                    event_type="stop_filled",
+                    message=f"{stopped} paper position(s) closed by stop",
+                )
+        return {"stopped": float(stopped), **state}

@@ -52,6 +52,7 @@ export interface MarketRow {
   technical_score: number | null;
   bias: string;
   last_candle: string | null;
+  atr_pct?: number | null;
 }
 
 export interface MarketsResponse {
@@ -259,6 +260,160 @@ export interface MacroResponse {
   count: number;
   regime: string;
   rows: MacroRow[];
+}
+
+export interface PredictionRow {
+  asset: string;
+  timeframe: string;
+  horizon: string;
+  probability: number;
+  side: string;
+  threshold: number;
+  feature_timestamp: string;
+  predicted_at: string;
+}
+
+export interface ModelInfo {
+  version: string;
+  dataset_version: string;
+  model_type: string;
+  horizon_candles: number;
+  threshold: number;
+  train_rows: number;
+  test_rows: number;
+  metrics: Record<string, unknown>;
+  calibration: Array<Record<string, number>>;
+  features: string[];
+  feature_count: number;
+  created_at: string;
+}
+
+export interface PredictionsResponse {
+  as_of: string;
+  model: ModelInfo | null;
+  count: number;
+  rows: PredictionRow[];
+}
+
+export interface PaperOrderRow {
+  id: number;
+  symbol: string;
+  side: string;
+  stake_amount: number;
+  status: string;
+  requested_price: number;
+  fill_price: number | null;
+  stop_price: number | null;
+  fee: number;
+  created_at: string;
+  rejection_reason: string | null;
+}
+
+export interface PaperPositionRow {
+  id: number;
+  symbol: string;
+  quantity: number;
+  entry_price: number;
+  current_price: number;
+  stake_amount: number;
+  stop_price: number | null;
+  unrealized_pnl: number;
+  entry_time: string;
+}
+
+export interface EquityPoint {
+  time: string;
+  equity: number;
+  drawdown: number;
+}
+
+export interface PaperAccount {
+  cash: number;
+  equity: number;
+  exposure: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  fees_paid: number;
+  today_pnl_pct: number;
+  max_drawdown_pct: number;
+  open_positions: number;
+  max_open_positions: number;
+  starting_balance: number;
+  daily_loss_limit_pct: number;
+  max_total_exposure_pct: number;
+  positions: PaperPositionRow[];
+  orders: PaperOrderRow[];
+  equity_curve: EquityPoint[];
+}
+
+export interface PaperActionResponse {
+  ok: boolean;
+  message: string;
+  account: PaperAccount;
+}
+
+export interface SignalRow {
+  symbol: string;
+  base: string;
+  price: number;
+  side: string;
+  composite: number;
+  conviction: number;
+  technical_score: number | null;
+  prediction_probability: number | null;
+  news_score: number | null;
+  derivatives_score: number | null;
+  macro_regime: string;
+  stake: number;
+  stop_price: number;
+  stop_distance_pct: number;
+  reasons: string[];
+  blockers: string[];
+  tradeable: boolean;
+}
+
+export interface RiskCheck {
+  key: string;
+  label: string;
+  status: string;
+  detail: string;
+}
+
+export interface SignalsResponse {
+  as_of: string;
+  count: number;
+  long_count: number;
+  tradeable_count: number;
+  regime: string;
+  checks: RiskCheck[];
+  account: Record<string, number | string>;
+  rows: SignalRow[];
+}
+
+export interface RiskStatusResponse {
+  as_of: string;
+  kill_switch_active: boolean;
+  kill_switch_path: string;
+  checks: RiskCheck[];
+  account: Record<string, number | string>;
+  limits: Record<string, number>;
+  open_symbols: string[];
+}
+
+export interface KillSwitchResponse {
+  as_of: string;
+  active: boolean;
+  path: string;
+  message: string;
+}
+
+export interface ResearchPreviewResponse {
+  as_of: string;
+  obsidian_configured: boolean;
+  vault: string;
+  base_url: string;
+  note_path: string;
+  markdown: string;
 }
 
 export interface TechnicalIntelligenceResponse {

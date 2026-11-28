@@ -7,19 +7,19 @@ const primary = [
   { to: "/", label: "Overview", end: true },
   { to: "/markets", label: "Markets" },
   { to: "/intelligence", label: "Intelligence" },
-  { to: "/predictions", label: "AI Predictions", phase: "Phase 10" },
+  { to: "/predictions", label: "AI Predictions" },
   { to: "/newsroom", label: "Newsroom" },
 ];
 
 const trading = [
-  { to: "/paper", label: "Paper Trading", phase: "Phase 12" },
-  { to: "/portfolio", label: "Portfolio & Risk", phase: "Phase 12" },
-  { to: "/backtesting", label: "Backtesting", phase: "Phase 10" },
+  { to: "/paper", label: "Paper Trading" },
+  { to: "/portfolio", label: "Portfolio & Risk" },
+  { to: "/backtesting", label: "Backtesting" },
 ];
 
 const research = [
-  { to: "/research", label: "Research Memory", phase: "Phase 9" },
-  { to: "/model-lab", label: "Model Lab", phase: "Phase 10" },
+  { to: "/research", label: "Research Memory" },
+  { to: "/model-lab", label: "Model Lab" },
   { to: "/health", label: "System Health" },
 ];
 
@@ -80,7 +80,7 @@ export function Layout() {
             <span className="paper-dot" />
             Paper mode only
           </div>
-          <div className="sidebar-version">Phase 0–3 · v0.1.0</div>
+          <div className="sidebar-version">Phase 9–14 · v0.1.0</div>
         </div>
       </aside>
 

@@ -224,3 +224,132 @@ class MacroObservation(Base):
     observed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class ModelRun(Base):
+    __tablename__ = "model_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    dataset_version: Mapped[str] = mapped_column(String(64), default="")
+    model_type: Mapped[str] = mapped_column(String(32), default="xgboost")
+    horizon_candles: Mapped[int] = mapped_column(Integer, default=8)
+    train_rows: Mapped[int] = mapped_column(Integer, default=0)
+    test_rows: Mapped[int] = mapped_column(Integer, default=0)
+    threshold: Mapped[float] = mapped_column(Float, default=0.55)
+    metrics_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    calibration_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feature_list_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_path: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+    __table_args__ = (
+        Index("ix_predictions_asset_time", "asset", "predicted_at"),
+        Index("ix_predictions_model", "model_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(64), index=True)
+    asset: Mapped[str] = mapped_column(String(16), index=True)
+    timeframe: Mapped[str] = mapped_column(String(8), default="1h")
+    horizon: Mapped[str] = mapped_column(String(16), default="8 candles")
+    probability: Mapped[float] = mapped_column(Float)
+    side: Mapped[str] = mapped_column(String(8), default="neutral")
+    threshold: Mapped[float] = mapped_column(Float, default=0.55)
+    feature_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    predicted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PaperAccount(Base):
+    __tablename__ = "paper_account"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    cash: Mapped[float] = mapped_column(Float, default=10_000.0)
+    starting_balance: Mapped[float] = mapped_column(Float, default=10_000.0)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    fees_paid: Mapped[float] = mapped_column(Float, default=0.0)
+    day_date: Mapped[str] = mapped_column(String(10), default="")
+    day_start_equity: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class PaperOrder(Base):
+    __tablename__ = "paper_orders"
+    __table_args__ = (Index("ix_paper_orders_status_created", "status", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), index=True)
+    side: Mapped[str] = mapped_column(String(8), default="buy")
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    stake_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    requested_price: Mapped[float] = mapped_column(Float, default=0.0)
+    stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    origin: Mapped[str] = mapped_column(String(16), default="manual")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fee: Mapped[float] = mapped_column(Float, default=0.0)
+    slippage_bps: Mapped[float] = mapped_column(Float, default=0.0)
+    rejection_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class PaperFill(Base):
+    __tablename__ = "paper_fills"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), index=True)
+    side: Mapped[str] = mapped_column(String(8), default="buy")
+    quantity: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)
+    fee: Mapped[float] = mapped_column(Float, default=0.0)
+    slippage_bps: Mapped[float] = mapped_column(Float, default=0.0)
+    filled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class PaperPosition(Base):
+    __tablename__ = "paper_positions"
+    __table_args__ = (Index("ix_paper_positions_status_entry", "status", "entry_time"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), index=True)
+    quantity: Mapped[float] = mapped_column(Float)
+    entry_price: Mapped[float] = mapped_column(Float)
+    entry_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    stake_amount: Mapped[float] = mapped_column(Float)
+    stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    fees_paid: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class PortfolioSnapshot(Base):
+    __tablename__ = "portfolio_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    cash: Mapped[float] = mapped_column(Float, default=0.0)
+    equity: Mapped[float] = mapped_column(Float, default=0.0)
+    exposure: Mapped[float] = mapped_column(Float, default=0.0)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    unrealized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    open_positions: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )

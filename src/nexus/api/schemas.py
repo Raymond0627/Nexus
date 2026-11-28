@@ -229,6 +229,168 @@ class MacroResponse(BaseModel):
     rows: list[MacroRow]
 
 
+class PredictionRow(BaseModel):
+    asset: str
+    timeframe: str
+    horizon: str
+    probability: float
+    side: str
+    threshold: float
+    feature_timestamp: str
+    predicted_at: str
+
+
+class ModelInfo(BaseModel):
+    version: str
+    dataset_version: str
+    model_type: str
+    horizon_candles: int
+    threshold: float
+    train_rows: int
+    test_rows: int
+    metrics: dict
+    calibration: list[dict]
+    features: list[str] = Field(default_factory=list)
+    feature_count: int = 0
+    created_at: str
+
+
+class PredictionsResponse(BaseModel):
+    as_of: str
+    model: ModelInfo | None
+    count: int
+    rows: list[PredictionRow]
+
+
+class PaperOrderRequest(BaseModel):
+    symbol: str
+    stake: float
+    stop_price: float | None = None
+
+
+class PaperOrderRow(BaseModel):
+    id: int
+    symbol: str
+    side: str
+    stake_amount: float
+    status: str
+    requested_price: float
+    fill_price: float | None = None
+    stop_price: float | None = None
+    fee: float = 0.0
+    created_at: str
+    rejection_reason: str | None = None
+
+
+class PaperPositionRow(BaseModel):
+    id: int
+    symbol: str
+    quantity: float
+    entry_price: float
+    current_price: float
+    stake_amount: float
+    stop_price: float | None = None
+    unrealized_pnl: float
+    entry_time: str
+
+
+class PaperAccountResponse(BaseModel):
+    cash: float
+    equity: float
+    exposure: float
+    realized_pnl: float
+    unrealized_pnl: float
+    fees_paid: float = 0.0
+    today_pnl_pct: float = 0.0
+    max_drawdown_pct: float = 0.0
+    open_positions: int
+    max_open_positions: int
+    starting_balance: float
+    daily_loss_limit_pct: float
+    max_total_exposure_pct: float = 75.0
+    positions: list[PaperPositionRow]
+    orders: list[PaperOrderRow]
+    equity_curve: list[dict]
+
+
+class PaperActionResponse(BaseModel):
+    ok: bool
+    message: str
+    account: PaperAccountResponse
+
+
+class SignalRow(BaseModel):
+    symbol: str
+    base: str
+    price: float
+    side: str
+    composite: float
+    conviction: float
+    technical_score: float | None = None
+    prediction_probability: float | None = None
+    news_score: float | None = None
+    derivatives_score: float | None = None
+    macro_regime: str
+    stake: float
+    stop_price: float
+    stop_distance_pct: float
+    reasons: list[str]
+    blockers: list[str]
+    tradeable: bool
+
+
+class RiskCheck(BaseModel):
+    key: str
+    label: str
+    status: str
+    detail: str
+
+
+class RiskStatusResponse(BaseModel):
+    as_of: str
+    kill_switch_active: bool
+    kill_switch_path: str
+    checks: list[RiskCheck]
+    account: dict
+    limits: dict
+    open_symbols: list[str]
+
+
+class KillSwitchRequest(BaseModel):
+    active: bool
+
+
+class KillSwitchResponse(BaseModel):
+    as_of: str
+    active: bool
+    path: str
+    message: str
+
+
+class SignalOrderRequest(BaseModel):
+    symbol: str
+
+
+class SignalsResponse(BaseModel):
+    as_of: str
+    count: int
+    long_count: int
+    tradeable_count: int
+    regime: str
+    checks: list[RiskCheck]
+    account: dict
+    rows: list[SignalRow]
+
+
+class ResearchPreviewResponse(BaseModel):
+    as_of: str
+    obsidian_configured: bool
+    vault: str
+    base_url: str
+    note_path: str
+    markdown: str
+
+
 class MarketRegime(BaseModel):
     label: str
     bull_pct: float

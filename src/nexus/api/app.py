@@ -64,7 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "http://localhost:5173",
         ],
         allow_credentials=False,
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
     app.include_router(router, prefix="/api")
@@ -73,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def root() -> dict:
         return {
             "app": settings.app.name,
-            "phase": "Phase 0–3",
+            "phase": "Phase 9–14",
             "paper_mode": True,
             "docs": "/docs",
             "dashboard": settings.app.dashboard_origin,
