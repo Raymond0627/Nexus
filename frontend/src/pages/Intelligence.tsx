@@ -28,10 +28,10 @@ export function Intelligence() {
       <div className="page-heading">
         <div>
           <div className="eyebrow">INTELLIGENCE</div>
-          <h1>Six engines, one evidence layer</h1>
+          <h1>Engine and execution status</h1>
           <p className="muted">
-            Technical, news, derivatives, and on-chain are live on free/public data.
-            Social and macro are the next phases.
+            Intelligence, decision, execution, and integration status across the workspace.
+            Social remains deferred until after the Phase 15 gate.
           </p>
         </div>
         <div className="heading-actions">

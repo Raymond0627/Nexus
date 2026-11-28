@@ -219,7 +219,7 @@ export function Overview() {
       <section>
         <div className="section-heading">
           <div>
-            <div className="eyebrow">SIX INTELLIGENCE ENGINES</div>
+            <div className="eyebrow">ENGINE &amp; EXECUTION STATUS</div>
             <h2>What is connected</h2>
           </div>
         </div>

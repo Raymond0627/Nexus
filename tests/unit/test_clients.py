@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -29,12 +31,72 @@ def test_opencode_go_model_variant() -> None:
         base_url="https://opencode.example/v1",
         model="deepseek-v4.1-flash",
         variant="max",
+        session_id="nexus-test-session",
     ) as client:
-        assert client.model_identifier == "deepseek-v4.1-flash#max"
+        assert client.model_identifier == "deepseek-v4.1-flash"
         result = client.chat_json(system_prompt="x", user_prompt="y")
     assert result["direction"] == "bearish"
     assert route.called
+    request = route.calls.last.request
+    payload = json.loads(request.content)
+    assert payload["model"] == "deepseek-v4.1-flash"
+    assert payload["reasoning_effort"] == "max"
+    assert request.headers["x-opencode-session"] == "nexus-test-session"
+    assert request.headers["user-agent"].startswith("nexus-crypto-ai/")
     assert client.last_usage["prompt_tokens"] == 10
+
+
+@respx.mock
+def test_opencode_go_http_error_includes_provider_body() -> None:
+    respx.post("https://opencode.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "error": {
+                    "type": "server_error",
+                    "message": "Model deepseek-v4.1-flash#max isn't included",
+                }
+            },
+        )
+    )
+    with OpenCodeGoClient(
+        "test-key",
+        base_url="https://opencode.example/v1",
+        model="deepseek-v4.1-flash",
+        variant="max",
+    ) as client:
+        with pytest.raises(AIProviderError) as exc_info:
+            client.chat_json(system_prompt="x", user_prompt="y")
+    message = str(exc_info.value)
+    assert "400" in message
+    assert "isn't included" in message
+
+
+@respx.mock
+def test_opencode_go_empty_content_is_clear() -> None:
+    respx.post("https://opencode.example/v1/chat/completions").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": "", "reasoning_content": "..."},
+                        "finish_reason": "length",
+                    }
+                ]
+            },
+        )
+    )
+    with OpenCodeGoClient(
+        "test-key",
+        base_url="https://opencode.example/v1",
+        model="deepseek-v4.1-flash",
+        variant="max",
+    ) as client:
+        with pytest.raises(AIProviderError) as exc_info:
+            client.chat_json(system_prompt="x", user_prompt="y")
+    assert "empty content" in str(exc_info.value)
+    assert "length" in str(exc_info.value)
 
 
 @respx.mock
@@ -55,6 +117,9 @@ def test_deepseek_chat_json() -> None:
         )
     assert result["direction"] == "bullish"
     assert route.called
+    payload = json.loads(route.calls.last.request.content)
+    assert payload["model"] == "deepseek-chat"
+    assert "reasoning_effort" not in payload
 
 
 @respx.mock

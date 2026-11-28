@@ -9,7 +9,11 @@ from typing import Any
 
 import httpx
 
+from nexus import __version__
+
 logger = logging.getLogger(__name__)
+
+USER_AGENT = f"nexus-crypto-ai/{__version__}"
 
 
 class AIProviderError(RuntimeError):
@@ -33,6 +37,7 @@ class OpenAICompatibleClient:
         timeout: float = 90.0,
         client: httpx.Client | None = None,
         provider_name: str = "openai-compatible",
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         if not api_key:
             raise ValueError("An API key is required")
@@ -43,18 +48,45 @@ class OpenAICompatibleClient:
         self.variant = variant or ""
         self.last_usage: dict[str, Any] = {}
         self.last_latency_ms = 0
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        if extra_headers:
+            headers.update(extra_headers)
         self._client = client or httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
 
     @property
     def model_identifier(self) -> str:
-        return f"{self.model}#{self.variant}" if self.variant else self.model
+        """The provider model ID; variants are request options, not ID suffixes."""
+        return self.model
+
+    def _payload(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        max_tokens: int,
+        temperature: float,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": self.model_identifier,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if self.variant:
+            payload["reasoning_effort"] = self.variant
+        return payload
 
     def close(self) -> None:
         self._client.close()
@@ -75,21 +107,22 @@ class OpenAICompatibleClient:
         temperature: float = 0.2,
     ) -> dict[str, Any]:
         """Request a JSON object and reject malformed/unsupported output."""
-        payload = {
-            "model": self.model_identifier,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
+        payload = self._payload(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
         started = time.monotonic()
         try:
             response = self._client.post("/chat/completions", json=payload)
             response.raise_for_status()
             data = response.json()
+        except httpx.HTTPStatusError as exc:
+            body = exc.response.text[:500].replace("\n", " ")
+            raise AIProviderError(
+                f"{self.provider_name} request failed: HTTP {exc.response.status_code}: {body}"
+            ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise AIProviderError(f"{self.provider_name} request failed: {exc}") from exc
         finally:
@@ -97,9 +130,21 @@ class OpenAICompatibleClient:
 
         self.last_usage = data.get("usage", {}) if isinstance(data, dict) else {}
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
+        except (KeyError, IndexError, TypeError) as exc:
+            raise AIProviderError(
+                f"{self.provider_name} returned an invalid chat response"
+            ) from exc
+        if not content:
+            raise AIProviderError(
+                f"{self.provider_name} returned empty content "
+                f"(finish_reason={finish_reason}); reasoning may have consumed max_tokens"
+            )
+        try:
             parsed = json.loads(content)
-        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        except (TypeError, json.JSONDecodeError) as exc:
             raise AIProviderError(
                 f"{self.provider_name} returned an invalid JSON response"
             ) from exc

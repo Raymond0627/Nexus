@@ -19,9 +19,11 @@ from nexus.intelligence.technical.features import compute_features, summarize
 from nexus.storage.models import (
     Asset,
     MarketSnapshot,
+    ModelRun,
     NewsCluster,
     NewsEvent,
     NewsEventAsset,
+    PortfolioSnapshot,
 )
 from nexus.storage.repositories import (
     derivatives_count,
@@ -49,12 +51,18 @@ ENGINE_DEFINITIONS = [
         "Phase 6",
         "Funding, open interest, and positioning.",
     ),
-    ("social", "Social", "planned", "Phase 7", "Mention velocity and manipulation flags."),
+    (
+        "social",
+        "Social",
+        "deferred",
+        "Phase 7",
+        "Deferred; attention proxy planned after the Phase 15 gate.",
+    ),
     ("macro", "Macro", "planned", "Phase 8", "Rates, inflation, DXY, and risk regimes."),
     (
         "prediction",
         "Prediction",
-        "available",
+        "ready",
         "Phase 10",
         "Triple-barrier XGBoost with walk-forward evaluation.",
     ),
@@ -68,7 +76,7 @@ ENGINE_DEFINITIONS = [
     (
         "paper",
         "Paper Execution",
-        "available",
+        "ready",
         "Phase 12",
         "Manual approvals, simulated fills, stops, and ledger.",
     ),
@@ -110,6 +118,8 @@ def engine_statuses(
     derivatives_active: bool = False,
     onchain_active: bool = False,
     macro_active: bool = False,
+    prediction_active: bool = False,
+    paper_active: bool = False,
 ) -> list[dict[str, str]]:
     rows = [
         {
@@ -123,32 +133,46 @@ def engine_statuses(
     ]
     for row in rows:
         if row["key"] == "news":
-            row["status"] = "active" if news_active else "planned"
+            row["status"] = "active" if news_active else "ready"
             row["detail"] = (
                 "Free RSS ingestion, dedupe, asset mapping, taxonomy, and optional AI analysis."
                 if news_active
-                else "Event extraction, credibility, and asset mapping."
+                else "RSS adapter ready; no recent events stored."
             )
         if row["key"] == "derivatives":
-            row["status"] = "active" if derivatives_active else "planned"
+            row["status"] = "active" if derivatives_active else "ready"
             row["detail"] = (
                 "Binance public funding, open interest, and positioning; no paid provider."
                 if derivatives_active
-                else "Funding, open interest, and positioning."
+                else "Binance futures adapter ready; no recent metrics stored."
             )
         if row["key"] == "onchain":
-            row["status"] = "active" if onchain_active else "planned"
+            row["status"] = "active" if onchain_active else "ready"
             row["detail"] = (
                 "Free BTC charts and public Ethereum RPC; coverage is marked explicitly."
                 if onchain_active
-                else "Flows, whale activity, and network metrics."
+                else "Free on-chain adapters ready; no recent metrics stored."
             )
         if row["key"] == "macro":
-            row["status"] = "active" if macro_active else "planned"
+            row["status"] = "active" if macro_active else "ready"
             row["detail"] = (
                 "Free Yahoo Finance proxies for DXY, S&P 500, and US 10Y."
                 if macro_active
-                else "Rates, inflation, DXY, and risk regimes."
+                else "Macro adapters ready; no recent observations stored."
+            )
+        if row["key"] == "prediction":
+            row["status"] = "active" if prediction_active else "ready"
+            row["detail"] = (
+                "Trained model and latest predictions are available."
+                if prediction_active
+                else "Triple-barrier XGBoost is implemented; train a model to activate."
+            )
+        if row["key"] == "paper":
+            row["status"] = "active" if paper_active else "ready"
+            row["detail"] = (
+                "Scheduler is recording paper equity and checking stops."
+                if paper_active
+                else "Paper engine is implemented; no portfolio snapshots yet."
             )
     rows.append(
         {
@@ -523,6 +547,8 @@ def health(
     derivatives_metrics = derivatives_count(session)
     onchain_metrics = onchain_count(session)
     macro_series = macro_count(session)
+    prediction_active = bool(session.scalar(select(func.count()).select_from(ModelRun)))
+    paper_active = bool(session.scalar(select(func.count()).select_from(PortfolioSnapshot)))
     warnings: list[str] = []
     if summary["assets"] == 0:
         warnings.append("No assets in the universe. Run refresh-universe.")
@@ -536,6 +562,11 @@ def health(
     last_iso = last.isoformat() if hasattr(last, "isoformat") else None
     status = "ok" if summary["assets"] > 0 and summary["candles"] > 0 else "degraded"
     ai_name = "OpenCode Go" if settings.ai.provider == "opencode_go" else "DeepSeek"
+    ai_label = (
+        "DeepSeek V4.1 Flash 1017"
+        if settings.ai.model == "deepseek-v4.1-flash"
+        else settings.ai.model
+    )
     return {
         "status": status,
         "database": "connected",
@@ -586,7 +617,10 @@ def health(
                 "name": ai_name,
                 "configured": bool(ai_configured),
                 "status": "configured" if ai_configured else "not_configured",
-                "detail": f"Model {settings.ai.model}; variant {settings.ai.variant or 'none'}.",
+                "detail": (
+                    f"{ai_label} | ID {settings.ai.model} | "
+                    f"reasoning effort {settings.ai.variant or 'default'}."
+                ),
             },
             {
                 "name": "Obsidian Local REST API",
@@ -598,10 +632,12 @@ def health(
         "engines": engine_statuses(
             ai_configured=bool(ai_configured),
             obsidian_configured=secrets.has_obsidian,
-            news_active=settings.news.enabled,
+            news_active=bool(news_events),
             derivatives_active=bool(derivatives_metrics),
             onchain_active=bool(onchain_metrics),
             macro_active=bool(macro_series),
+            prediction_active=prediction_active,
+            paper_active=paper_active,
         ),
         "warnings": warnings,
         "news_events": news_events,

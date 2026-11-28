@@ -119,6 +119,7 @@ class AIConfig(BaseModel):
     provider: Literal["opencode_go", "deepseek", "none"] = "opencode_go"
     opencode_go_base_url: str = ""
     model: str = "deepseek-v4.1-flash"
+    # OpenCode Go variant/effort. Sent as reasoning_effort, never appended to the model ID.
     variant: str = "max"
     api_key_env: str = "OPENCODE_GO_API_KEY"
     secondary_provider_enabled: bool = False

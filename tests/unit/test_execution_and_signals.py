@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nexus.api.app import create_app
+from nexus.api.queries import engine_statuses
 from nexus.core.settings import TradingConfig
 from nexus.quant.backtest import event_study
 from nexus.quant.dataset import triple_barrier_labels
@@ -212,6 +213,24 @@ def test_signal_aggregation_and_risk_api(trading_app) -> None:
         assert preview.status_code == 200, preview.text
         assert "NEXUS Daily" in preview.json()["markdown"]
         assert "Risk gates" in preview.json()["markdown"]
+
+
+def test_engine_statuses_reflect_runtime_state() -> None:
+    rows = {
+        row["key"]: row
+        for row in engine_statuses(
+            ai_configured=True,
+            obsidian_configured=True,
+            prediction_active=True,
+            paper_active=True,
+        )
+    }
+    assert rows["prediction"]["status"] == "active"
+    assert rows["paper"]["status"] == "active"
+    assert rows["risk"]["status"] == "active"
+    assert rows["social"]["status"] == "deferred"
+    assert rows["ai_router"]["status"] == "configured"
+    assert rows["obsidian"]["status"] == "configured"
 
 
 def test_triple_barrier_labels() -> None:

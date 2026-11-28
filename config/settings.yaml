@@ -95,6 +95,7 @@ ai:
   provider: opencode_go
   opencode_go_base_url: ""
   model: deepseek-v4.1-flash
+  # Sent as reasoning_effort; never appended to the model ID.
   variant: max
   api_key_env: OPENCODE_GO_API_KEY
   secondary_provider_enabled: false

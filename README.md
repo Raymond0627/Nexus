@@ -20,7 +20,7 @@ enforced by the application. Nothing here is financial advice.**
 | 6 — Derivatives: Binance public funding, OI, positioning | Done |
 | 7 — Social intelligence | Not yet — free Reddit RSS is rate-limited |
 | 8 — Macro: free DXY / S&P 500 / US 10Y proxies | Done |
-| 9 — AI router + Obsidian research memory | Router, event notes, daily report implemented; vault key not set |
+| 9 — AI router + Obsidian research memory | Router, event notes, daily report implemented; local `.env` keys configured |
 | 10 — Prediction model | Done: triple-barrier + XGBoost, walk-forward, calibration, event study |
 | 11 — Signal + risk engine | Done: aggregation, no-trade state, sizing, exposure, correlation, kill switch |
 | 12 — Paper execution | Done: manual approvals, fills, fees/slippage, positions, ledger |
@@ -314,8 +314,16 @@ gate is evidence of operational behavior, not a profitability claim.
 ## AI provider
 
 The AI router supports **OpenCode Go** (primary) and direct DeepSeek (fallback).
-`variant` is treated as a model variant; the configured model string is
-`deepseek-v4.1-flash` with variant `max`.
+The primary model is **DeepSeek V4.1 Flash 1017**:
+
+- display label: `DeepSeek V4.1 Flash 1017`
+- API model ID: `deepseek-v4.1-flash`
+- variant: `max`, sent as `reasoning_effort` in the request body
+
+Variants are request options, not part of the model ID. The client never sends
+`deepseek-v4.1-flash#max`. OpenCode Go requests also send a stable
+`x-opencode-session` header and the project user agent
+`nexus-crypto-ai/<version>`, as required by the gateway.
 
 Add to `.env` (never commit it):
 
@@ -324,11 +332,11 @@ OPENCODE_GO_API_KEY=...
 OPENCODE_GO_BASE_URL=...
 ```
 
-The exact OpenCode Go base URL must be supplied by the account; the client
-expects an OpenAI-compatible `/chat/completions` endpoint. If the base URL is
-missing, AI analysis is disabled and the rule-based pipeline continues.
-Daily call caps, JSON schema validation, prompt versions, model identifiers,
-latency, token usage, and failure logs are persisted in SQLite.
+The OpenCode Go base URL must be the account's OpenAI-compatible endpoint. The
+client posts to `/chat/completions`. If the key or base URL is missing, AI
+analysis is disabled and the rule-based pipeline continues. Daily call caps,
+JSON schema validation, prompt versions, model identifiers, latency, token
+usage, and failure logs are persisted in SQLite.
 
 ## Safety model
 
@@ -388,7 +396,7 @@ scripts/                   Windows launchers
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current suite: **49 passed**. It covers settings/safety, universe filtering,
+Current suite: **52 passed**. It covers settings/safety, universe filtering,
 candle validation, indicators and causality, feature regressions,
 multi-timeframe no-look-ahead, news RSS/dedupe/clustering/taxonomy, derivatives
 and on-chain/macro adapters, API contracts, paper-order lifecycle, rejection,

@@ -3,7 +3,10 @@ import { StatusBadge, type Tone } from "./StatusBadge";
 
 function toneForStatus(status: string): Tone {
   if (status === "active") return "green";
+  if (status === "ready") return "teal";
   if (status === "configured") return "teal";
+  if (status === "idle") return "blue";
+  if (status === "deferred") return "gray";
   if (status === "planned") return "gray";
   if (status === "not_configured") return "amber";
   return "gray";
