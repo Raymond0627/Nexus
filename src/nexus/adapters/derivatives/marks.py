@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -41,6 +42,7 @@ class FuturesMarkFeed:
         self._by_exchange = {symbol.replace("/", "").upper(): symbol.upper() for symbol in symbols}
         self.refresh_seconds = max(2, int(refresh_seconds))
         self._quotes: dict[str, FuturesQuote] = {}
+        self._history: dict[str, deque[tuple[datetime, float]]] = {}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -96,6 +98,9 @@ class FuturesMarkFeed:
         if fresh:
             with self._lock:
                 self._quotes.update(fresh)
+                for symbol, quote in fresh.items():
+                    history = self._history.setdefault(symbol, deque(maxlen=300))
+                    history.append((now, quote.mark_price))
         return len(fresh)
 
     def quote(self, symbol: str) -> FuturesQuote | None:
@@ -105,6 +110,11 @@ class FuturesMarkFeed:
     def quotes(self) -> dict[str, FuturesQuote]:
         with self._lock:
             return dict(self._quotes)
+
+    def history(self, symbol: str, limit: int = 300) -> list[tuple[datetime, float]]:
+        with self._lock:
+            values = self._history.get(symbol.upper(), deque())
+            return list(values)[-max(1, limit) :]
 
     @property
     def running(self) -> bool:

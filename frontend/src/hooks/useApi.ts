@@ -17,10 +17,11 @@ interface ApiSnapshot<T> {
 export function useApi<T>(
   path: string,
   params?: Record<string, string | number | boolean | undefined>,
-  options?: { ttlMs?: number; refreshMs?: number },
+  options?: { ttlMs?: number; refreshMs?: number; enabled?: boolean },
 ): ApiState<T> {
   const ttlMs = options?.ttlMs ?? 30_000;
   const refreshMs = options?.refreshMs;
+  const enabled = options?.enabled ?? true;
   const paramKey = JSON.stringify(params ?? {});
   const query = useMemo(() => {
     if (!params) return "";
@@ -100,13 +101,17 @@ export function useApi<T>(
         loading: !cached,
       });
     }
+    if (!enabled) {
+      setState((previous) => ({ ...previous, loading: false }));
+      return;
+    }
     void fetchData(false);
     if (!refreshMs) return;
     const timer = window.setInterval(() => {
       void fetchData(true);
     }, refreshMs);
     return () => window.clearInterval(timer);
-  }, [url, fetchData, refreshMs]);
+  }, [url, fetchData, refreshMs, enabled]);
 
   return { ...state, reload };
 }

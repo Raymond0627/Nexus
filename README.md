@@ -337,8 +337,13 @@ Correlation is not causation.
 
 A separate paper perpetual-futures account is available at **Futures Paper**:
 
+- OKX/Binance-style dark terminal: chart, order book, ticket, and bottom tabs.
+- **1s / 1m / 5m / 15m / 1h / 4h / 1D** chart views.
+- The 1s view is seeded from public Binance spot 1s klines and then updated from
+  the one-second mark feed. It is a synthetic scalping view, not exchange 1s
+  futures candles.
 - Long and short positions, isolated margin, 1–30x leverage.
-- Public Binance USD-M mark prices refreshed every 2 seconds.
+- Public Binance USD-M mark prices refreshed every second.
 - 1-minute candles refreshed every 30 seconds for the whole active universe.
 - Market fills with taker fees and configured slippage.
 - Funding estimated from the current funding rate and 8-hour periods held.

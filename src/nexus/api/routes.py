@@ -24,6 +24,7 @@ from nexus.api.schemas import (
     FuturesOrderRequest,
     FuturesRiskResponse,
     FuturesSignalsResponse,
+    FuturesTicksResponse,
     KillSwitchRequest,
     KillSwitchResponse,
     MacroResponse,
@@ -66,6 +67,8 @@ from nexus.storage.repositories import (
 )
 
 router = APIRouter()
+
+CHART_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -176,11 +179,14 @@ def get_asset_detail(
         "liquidity_status": asset.liquidity_status,
         "summary": summary,
         "snapshot": snapshot,
-        "timeframes": sorted(
-            {
-                *settings.analysis.timeframes,
-                *([settings.futures.timeframe] if settings.futures.enabled else []),
-            }
+        "timeframes": list(
+            dict.fromkeys(
+                [
+                    *CHART_TIMEFRAMES,
+                    *settings.analysis.timeframes,
+                    *([settings.futures.timeframe] if settings.futures.enabled else []),
+                ]
+            )
         ),
     }
 
@@ -196,7 +202,7 @@ def get_asset_candles(
     settings = get_settings_from_app(request)
     normalized = symbol.upper().strip()
     timeframe = timeframe.lower()
-    supported = set(settings.analysis.timeframes)
+    supported = set(CHART_TIMEFRAMES) | set(settings.analysis.timeframes)
     if settings.futures.enabled:
         supported.add(settings.futures.timeframe)
     if timeframe not in supported:
@@ -710,6 +716,52 @@ def get_futures_orderbook(
             "updated_at": datetime.now(UTC).isoformat(),
             "error": str(exc)[:200],
         }
+
+
+@router.get("/futures/ticks", response_model=FuturesTicksResponse)
+def get_futures_ticks(
+    request: Request,
+    symbol: str = Query(..., min_length=3, max_length=32),
+    limit: int = Query(default=300, ge=10, le=300),
+) -> dict:
+    settings = get_settings_from_app(request)
+    normalized = symbol.upper().strip()
+    feed = _futures_feed(request)
+    points = feed.history(normalized, limit) if feed is not None else []
+    if len(points) < 20:
+        try:
+            response = httpx.get(
+                f"{settings.providers.binance_base_url.rstrip('/')}/api/v3/klines",
+                params={
+                    "symbol": normalized.replace("/", ""),
+                    "interval": "1s",
+                    "limit": limit,
+                },
+                timeout=5.0,
+                headers={"User-Agent": "nexus-crypto-ai/0.1.0 (1s chart seed)"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            seeded = [
+                (
+                    datetime.fromtimestamp(int(row[0]) / 1000.0, tz=UTC),
+                    float(row[4]),
+                )
+                for row in payload
+                if isinstance(row, list) and len(row) > 4
+            ]
+            if seeded:
+                points = seeded
+        except (httpx.HTTPError, TypeError, ValueError, IndexError):
+            pass
+    return {
+        "as_of": queries.as_of(),
+        "symbol": normalized,
+        "count": len(points),
+        "ticks": [
+            {"time": timestamp.isoformat(), "price": price} for timestamp, price in points[-limit:]
+        ],
+    }
 
 
 @router.get("/futures/market", response_model=FuturesMarketResponse)

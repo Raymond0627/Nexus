@@ -495,6 +495,18 @@ class FuturesOrderBookResponse(BaseModel):
     error: str | None = None
 
 
+class FuturesTick(BaseModel):
+    time: str
+    price: float
+
+
+class FuturesTicksResponse(BaseModel):
+    as_of: str
+    symbol: str
+    count: int
+    ticks: list[FuturesTick]
+
+
 class FuturesOrderRequest(BaseModel):
     symbol: str
     side: str

@@ -484,6 +484,18 @@ export interface FuturesOrderBookResponse {
   error: string | null;
 }
 
+export interface FuturesTick {
+  time: string;
+  price: number;
+}
+
+export interface FuturesTicksResponse {
+  as_of: string;
+  symbol: string;
+  count: number;
+  ticks: FuturesTick[];
+}
+
 export interface FuturesMarketResponse {
   as_of: string;
   count: number;

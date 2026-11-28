@@ -2252,3 +2252,435 @@ tbody tr:hover {
   margin: 6px 0 0;
   line-height: 1.5;
 }
+
+.futures-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.futures-signals-card {
+  padding: 14px;
+}
+
+.futures-signals-card .table-wrap {
+  max-height: 285px;
+  overflow: auto;
+}
+
+.chart-error {
+  margin: 8px 12px;
+}
+
+/* OKX-inspired dark futures terminal */
+.futures-page {
+  --surface: #151a21;
+  --surface-soft: #1e2329;
+  --ink: #eaecef;
+  --ink-soft: #b7bdc6;
+  --muted: #848e9c;
+  --line: #2b3139;
+  --line-strong: #3a424d;
+  --accent: #fcd535;
+  --accent-strong: #fcd535;
+  --accent-soft: rgba(252, 213, 53, 0.12);
+  --green: #0ecb81;
+  --green-soft: rgba(14, 203, 129, 0.12);
+  --red: #f6465d;
+  --red-soft: rgba(246, 70, 93, 0.12);
+  --amber: #f0b90b;
+  --amber-soft: rgba(240, 185, 11, 0.12);
+  --blue: #3b82f6;
+  --blue-soft: rgba(59, 130, 246, 0.12);
+  --shadow: none;
+  background: #0b0e11;
+  color: var(--ink);
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid #1e2329;
+}
+
+.futures-page .page-heading h1,
+.futures-page h1,
+.futures-page h2,
+.futures-page strong {
+  color: var(--ink);
+}
+
+.futures-page .muted,
+.futures-page .footnote,
+.futures-page .chart-foot {
+  color: var(--muted);
+}
+
+.futures-page .card {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: none;
+}
+
+.futures-page .button {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.futures-page .button:hover {
+  background: #262d36;
+}
+
+.futures-page .button.secondary {
+  border-color: var(--line);
+}
+
+.futures-page .button.approve {
+  background: rgba(14, 203, 129, 0.15);
+  border-color: rgba(14, 203, 129, 0.35);
+  color: var(--green);
+}
+
+.futures-page .notice {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.futures-page .notice.success {
+  background: rgba(14, 203, 129, 0.12);
+  border-color: rgba(14, 203, 129, 0.35);
+  color: #a9f0d4;
+}
+
+.futures-page .notice.error {
+  background: rgba(246, 70, 93, 0.12);
+  border-color: rgba(246, 70, 93, 0.35);
+  color: #ffb3bf;
+}
+
+.futures-page .futures-account-bar {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.futures-page .futures-account-bar span {
+  color: var(--muted);
+}
+
+.futures-page .positive { color: var(--green); }
+.futures-page .negative { color: var(--red); }
+
+.futures-page table th {
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.futures-page table td {
+  border-bottom-color: #20262d;
+}
+
+.futures-page tbody tr:hover {
+  background: #1b2128;
+}
+
+.futures-page .empty-state {
+  background: #1a1f26;
+  border-color: #2b3139;
+  color: var(--muted);
+}
+
+.futures-page .badge-gray {
+  color: #9aa4b2;
+  background: #222831;
+}
+
+.futures-page .badge-green {
+  color: var(--green);
+  background: rgba(14, 203, 129, 0.12);
+}
+
+.futures-page .badge-red {
+  color: var(--red);
+  background: rgba(246, 70, 93, 0.12);
+}
+
+.futures-page .badge-amber {
+  color: var(--amber);
+  background: rgba(240, 185, 11, 0.12);
+}
+
+.futures-page .badge-teal,
+.futures-page .badge-blue {
+  color: #6fb5ff;
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.futures-page .futures-market-header,
+.futures-page .chart-foot {
+  border-color: var(--line);
+}
+
+.futures-page .futures-symbol-select {
+  color: var(--ink);
+  background: #151a21;
+}
+
+.futures-page .futures-price-block strong {
+  color: var(--ink);
+}
+
+.futures-page .futures-stat-inline {
+  color: var(--muted);
+}
+
+.futures-page .futures-stat-inline strong {
+  color: var(--ink-soft);
+}
+
+.futures-page .tb-btn {
+  color: var(--muted);
+}
+
+.futures-page .tb-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(252, 213, 53, 0.5);
+  color: var(--accent);
+}
+
+.futures-page .futures-chart-canvas {
+  background: #151a21;
+}
+
+.futures-page .select-input,
+.futures-page .ticket-input {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink);
+}
+
+.futures-page .select-input:focus,
+.futures-page .ticket-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(252, 213, 53, 0.12);
+}
+
+.futures-page .field,
+.futures-page .ticket-title span,
+.futures-page .ticket-available span {
+  color: var(--muted);
+}
+
+.futures-page .estimate-box {
+  background: #1a1f26;
+  border-color: #2b3139;
+}
+
+.futures-page .estimate-box span {
+  color: var(--muted);
+}
+
+.futures-page .checkbox-field {
+  background: #1a1f26;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.futures-page .ticket-warning {
+  background: rgba(240, 185, 11, 0.12);
+  color: var(--amber);
+}
+
+.futures-page .futures-tab-bar {
+  border-color: var(--line);
+}
+
+.futures-page .futures-tab {
+  color: var(--muted);
+}
+
+.futures-page .futures-tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.futures-page .futures-tab-balance {
+  color: var(--muted);
+}
+
+.futures-page .ob-head,
+.futures-page .ob-spread span {
+  color: var(--muted);
+}
+
+.futures-page .ob-spread {
+  border-color: var(--line);
+}
+
+.futures-page .ob-spread strong {
+  color: var(--ink);
+}
+
+.futures-page .ob-row.ask .ob-bar {
+  background: rgba(246, 70, 93, 0.15);
+}
+
+.futures-page .ob-row.bid .ob-bar {
+  background: rgba(14, 203, 129, 0.16);
+}
+
+.futures-page .ob-row.ask .ob-price {
+  color: #f6465d;
+}
+
+.futures-page .ob-row.bid .ob-price {
+  color: #0ecb81;
+}
+
+.futures-page .ob-qty {
+  color: #b7bdc6;
+}
+
+.futures-terminal.okx {
+  grid-template-columns: minmax(0, 1fr) 270px 320px;
+  gap: 10px;
+}
+
+.futures-terminal.okx > .futures-chart-card {
+  min-height: 640px;
+}
+
+.futures-terminal.okx .futures-orderbook-card,
+.futures-terminal.okx .futures-ticket-card {
+  padding: 12px;
+}
+
+.futures-ticket-card .ticket-title {
+  margin-bottom: 8px;
+}
+
+.ticket-type-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 9px 0 2px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ticket-type-row .active {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.ticket-available {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 7px 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ticket-available strong {
+  font-size: 10.5px;
+}
+
+.ob-ratio {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.ob-ratio-bar {
+  display: flex;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #2b3139;
+}
+
+.ob-ratio-bar .bid {
+  background: #0ecb81;
+}
+
+.ob-ratio-bar .ask {
+  background: #f6465d;
+}
+
+.ob-ratio-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 9.5px;
+}
+
+.futures-bottom-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.futures-tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 14px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+
+.futures-tab {
+  align-self: stretch;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.futures-tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.futures-tab-balance {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.futures-bottom-card .table-wrap {
+  max-height: 330px;
+  overflow: auto;
+  padding: 0 6px;
+}
+
+@media (max-width: 1280px) {
+  .futures-terminal.okx {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+
+  .futures-terminal.okx > .futures-ticket-card {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 900px) {
+  .futures-terminal.okx {
+    grid-template-columns: 1fr;
+  }
+
+  .futures-terminal.okx > .futures-ticket-card {
+    grid-column: auto;
+  }
+
+  .futures-terminal.okx > .futures-chart-card {
+    min-height: 0;
+  }
+}

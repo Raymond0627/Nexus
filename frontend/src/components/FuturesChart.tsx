@@ -10,10 +10,18 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { CandlePoint } from "../types";
+
+export interface ChartCandle {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
 
 interface Props {
-  candles: CandlePoint[];
+  candles: ChartCandle[];
   livePrice: number | null;
   intervalSeconds: number;
   symbol: string;
@@ -36,20 +44,20 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
     if (!container) return;
     const chart = createChart(container, {
       autoSize: true,
-      height: 520,
+      height: 560,
       layout: {
-        background: { type: ColorType.Solid, color: "#ffffff" },
-        textColor: "#64748b",
+        background: { type: ColorType.Solid, color: "#151a21" },
+        textColor: "#848e9c",
         fontFamily: "Inter, Segoe UI, system-ui, sans-serif",
       },
       grid: {
-        vertLines: { color: "#f1f5f9" },
-        horzLines: { color: "#f1f5f9" },
+        vertLines: { color: "#232a33" },
+        horzLines: { color: "#232a33" },
       },
       crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: "#e4e9f0" },
+      rightPriceScale: { borderColor: "#2b3139" },
       timeScale: {
-        borderColor: "#e4e9f0",
+        borderColor: "#2b3139",
         timeVisible: true,
         secondsVisible: false,
         rightOffset: 4,
@@ -115,8 +123,11 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
     const candleSeries = candleRef.current;
     const volumeSeries = volumeRef.current;
     if (!candleSeries || !volumeSeries || livePrice === null || livePrice <= 0) return;
+    const key = `${symbol}:${intervalSeconds}`;
+    if (loadedKey.current !== key) return;
     const bucket = Math.floor(Date.now() / 1000 / intervalSeconds) * intervalSeconds;
     const previous = liveCandle.current;
+    if (previous && bucket < Number(previous.time)) return;
     const next: CandlestickData<UTCTimestamp> = {
       time: bucket as UTCTimestamp,
       open: previous && previous.time === bucket ? previous.open : livePrice,
@@ -137,7 +148,7 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
       });
     }
     liveCandle.current = next;
-  }, [livePrice, intervalSeconds]);
+  }, [livePrice, intervalSeconds, symbol]);
 
   return <div className="futures-chart-canvas" ref={containerRef} />;
 }
