@@ -169,7 +169,7 @@ def translate_event(
             system_prompt=_TRANSLATE_SYSTEM,
             user_prompt=user_prompt,
             required_keys=_TRANSLATE_REQUIRED,
-            max_tokens=1600,
+            max_tokens=2200,
             temperature=0.0,
         )
     except (AIProviderError, ValueError, TypeError) as exc:

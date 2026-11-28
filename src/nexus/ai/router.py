@@ -194,7 +194,7 @@ class NewsAIAnalyzer:
                 system_prompt=self.system_prompt,
                 user_prompt=user_prompt,
                 required_keys=REQUIRED_KEYS if self.settings.ai.require_json_schema else None,
-                max_tokens=1800,
+                max_tokens=3000,
                 temperature=0.1,
             )
             self._validate(analysis)

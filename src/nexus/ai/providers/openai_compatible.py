@@ -142,12 +142,29 @@ class OpenAICompatibleClient:
                 f"{self.provider_name} returned empty content "
                 f"(finish_reason={finish_reason}); reasoning may have consumed max_tokens"
             )
+        cleaned = content.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`")
+            if cleaned.lower().startswith("json"):
+                cleaned = cleaned[4:]
+            cleaned = cleaned.strip()
         try:
-            parsed = json.loads(content)
+            parsed = json.loads(cleaned)
         except (TypeError, json.JSONDecodeError) as exc:
-            raise AIProviderError(
-                f"{self.provider_name} returned an invalid JSON response"
-            ) from exc
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start >= 0 and end > start:
+                try:
+                    parsed = json.loads(cleaned[start : end + 1])
+                except json.JSONDecodeError:
+                    parsed = None
+            else:
+                parsed = None
+            if parsed is None:
+                raise AIProviderError(
+                    f"{self.provider_name} returned invalid JSON "
+                    f"(finish_reason={finish_reason}, chars={len(cleaned)})"
+                ) from exc
         if not isinstance(parsed, dict):
             raise AIProviderError(f"{self.provider_name} response must be a JSON object")
         if required_keys:
