@@ -187,6 +187,8 @@ export interface NewsRow {
   cluster_id: string | null;
   analysis_status: string;
   model: string | null;
+  language_hint: string;
+  has_translation: boolean;
 }
 
 export interface NewsListResponse {
@@ -198,6 +200,7 @@ export interface NewsListResponse {
 export interface NewsDetail extends NewsRow {
   summary: string;
   analysis: Record<string, unknown> | null;
+  translation: Record<string, unknown> | null;
   prompt_version: string | null;
   cluster_members: number;
 }
@@ -467,6 +470,18 @@ export interface FuturesQuote {
   next_funding_time: string | null;
   updated_at: string;
   age_seconds: number;
+  change_24h_pct: number;
+  quote_volume: number;
+}
+
+export interface FuturesOrderBookResponse {
+  as_of: string;
+  symbol: string;
+  bids: number[][];
+  asks: number[][];
+  spread: number;
+  updated_at: string;
+  error: string | null;
 }
 
 export interface FuturesMarketResponse {

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { sendJson } from "../api";
 import { useApi } from "../hooks/useApi";
 import type { NewsDetail, NewsListResponse, NewsRow } from "../types";
 import { StatusBadge, toneForBias } from "../components/StatusBadge";
@@ -20,6 +21,17 @@ const CATEGORIES = [
 
 const DIRECTIONS = ["all", "bullish", "bearish", "neutral", "unknown"];
 
+const LANGUAGE_NAMES: Record<string, string> = {
+  zh: "Chinese",
+  ja: "Japanese",
+  ko: "Korean",
+  ru: "Russian",
+  ar: "Arabic",
+  th: "Thai",
+  hi: "Hindi",
+  en: "English",
+};
+
 function categoryTone(category: string) {
   if (category === "exploit") return "red" as const;
   if (category === "regulation") return "amber" as const;
@@ -38,20 +50,48 @@ function listValue(value: unknown): string[] {
 }
 
 function NewsDetailPanel({ eventId }: { eventId: string }) {
-  const { data, error, loading } = useApi<NewsDetail>(`/api/news/${encodeURIComponent(eventId)}`);
+  const { data, error, loading, reload } = useApi<NewsDetail>(`/api/news/${encodeURIComponent(eventId)}`);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  async function runAction(key: string, path: string) {
+    setBusy(key);
+    setActionError(null);
+    try {
+      await sendJson<NewsDetail>(path, "POST");
+      await reload();
+    } catch (action) {
+      setActionError(action instanceof Error ? action.message : "AI action failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   if (loading) return <div className="page-state">Loading event…</div>;
   if (error || !data) {
     return <div className="page-state error-state">{error ?? "Could not load event."}</div>;
   }
   const analysis = data.analysis ?? {};
+  const translation = data.translation ?? {};
+  const translationTitle = stringValue(translation.title_en);
+  const translationSummary = stringValue(translation.summary_en);
+  const detectedLanguage = stringValue(translation.detected_language) || data.language_hint;
+  const languageName = LANGUAGE_NAMES[detectedLanguage] ?? detectedLanguage.toUpperCase();
+  const hasTranslation = Boolean(translationTitle);
   const facts = listValue(analysis.key_facts);
   const uncertainties = listValue(analysis.uncertainties);
+  const isAi = data.analysis_status === "ai";
   return (
     <article className="news-detail">
       <div className="news-detail-head">
         <div>
           <div className="eyebrow">EVENT DETAIL</div>
-          <h2>{data.title}</h2>
+          <h2>{hasTranslation ? translationTitle : data.title}</h2>
+          {hasTranslation ? (
+            <div className="translated-original">
+              Original: {data.title}
+            </div>
+          ) : null}
         </div>
         <a className="text-link" href={data.url} target="_blank" rel="noreferrer">
           Original source ↗
@@ -62,24 +102,62 @@ function NewsDetailPanel({ eventId }: { eventId: string }) {
         <StatusBadge label={titleCase(data.category.replace("_", " "))} tone={categoryTone(data.category)} />
         <StatusBadge label={`${(data.credibility * 100).toFixed(0)}% credibility`} tone="gray" />
         {data.is_high_impact ? <StatusBadge label="High impact" tone="amber" dot /> : null}
+        {isAi ? (
+          <StatusBadge
+            label={`AI: ${titleCase(String(analysis.direction ?? "unknown"))}`}
+            tone={toneForBias(String(analysis.direction ?? "unknown"))}
+          />
+        ) : null}
+        {data.language_hint !== "en" ? (
+          <StatusBadge label={LANGUAGE_NAMES[data.language_hint] ?? data.language_hint.toUpperCase()} tone="blue" />
+        ) : null}
+        {hasTranslation ? <StatusBadge label="English translation" tone="green" /> : null}
       </div>
       <div className="news-meta">
         {data.source} · {formatTime(data.published_at)} · {data.cluster_members} clustered item(s)
       </div>
-      <p className="news-summary">{data.summary || "No summary supplied by the source."}</p>
+
+      {actionError ? <div className="notice error">{actionError}</div> : null}
+
+      <div className="button-row news-actions">
+        {data.language_hint !== "en" && !hasTranslation ? (
+          <button
+            className="button secondary"
+            disabled={busy !== null}
+            onClick={() => void runAction("translate", `/api/news/${encodeURIComponent(eventId)}/translate`)}
+          >
+            {busy === "translate" ? "Translating…" : `Translate from ${languageName}`}
+          </button>
+        ) : null}
+        <button
+          className="button approve"
+          disabled={busy !== null}
+          onClick={() => void runAction("analyze", `/api/news/${encodeURIComponent(eventId)}/analyze`)}
+        >
+          {busy === "analyze" ? "Analyzing…" : isAi ? "Re-analyze with AI" : "Analyze with AI"}
+        </button>
+      </div>
+
+      <p className="news-summary">{translationSummary || data.summary || "No summary supplied by the source."}</p>
+      {hasTranslation && data.summary && translationSummary !== data.summary ? (
+        <details className="news-original-summary">
+          <summary>Original {languageName} summary</summary>
+          <p>{data.summary}</p>
+        </details>
+      ) : null}
 
       <div className="news-section">
         <span className="mini-label">Verified facts</span>
         {facts.length ? (
           <ul>{facts.map((fact) => <li key={fact}>{fact}</li>)}</ul>
         ) : (
-          <p className="muted">No structured facts yet. This is a rules-only record.</p>
+          <p className="muted">No structured facts yet. Run AI analysis to extract them.</p>
         )}
       </div>
 
       <div className="news-section">
         <span className="mini-label">Interpretation (not a fact)</span>
-        <p>{stringValue(analysis.interpretation) || "No AI interpretation. Add a key to enable it."}</p>
+        <p>{stringValue(analysis.interpretation) || "No AI interpretation yet. Run Analyze with AI above."}</p>
       </div>
 
       <div className="news-section">
@@ -94,9 +172,12 @@ function NewsDetailPanel({ eventId }: { eventId: string }) {
       <div className="news-model">
         <span className="mini-label">Provenance</span>
         <span>
-          {data.analysis_status === "ai"
+          {isAi
             ? `${data.model ?? "AI model"} · prompt ${data.prompt_version ?? "—"}`
-            : "Rule-based classification · optional AI analysis not used"}
+            : "Rule-based classification · AI analysis available on demand"}
+          {hasTranslation
+            ? ` · translation ${stringValue(translation.model) || "AI"} / ${stringValue(translation.prompt_version) || "translate-v1"}`
+            : ""}
         </span>
       </div>
     </article>
@@ -127,6 +208,12 @@ function NewsCard({
         </span>
         <span className="news-badges">
           {row.is_high_impact ? <StatusBadge label="High impact" tone="amber" /> : null}
+          {row.language_hint !== "en" ? (
+            <StatusBadge
+              label={row.has_translation ? `${row.language_hint.toUpperCase()} → EN` : row.language_hint.toUpperCase()}
+              tone="blue"
+            />
+          ) : null}
           <StatusBadge label={titleCase(row.direction)} tone={toneForBias(row.direction)} />
           <span className="muted">{row.cluster_id ? `${row.cluster_id.slice(0, 6)}…` : "—"}</span>
         </span>

@@ -61,6 +61,66 @@ class AIBudget:
         return self.max_calls > 0 and self.used_today() < self.max_calls
 
 
+def build_ai_client(settings: Settings):
+    """Create the configured provider client, or return None when disabled."""
+    ai = settings.ai
+    if not ai.enabled:
+        return None
+    secrets = get_secrets()
+    if ai.provider == "opencode_go":
+        key = secrets.opencode_go_api_key
+        base_url = secrets.opencode_go_base_url or ai.opencode_go_base_url
+        if key and base_url:
+            return OpenCodeGoClient(
+                key.get_secret_value(),
+                base_url=base_url,
+                model=ai.model,
+                variant=ai.variant or None,
+            )
+        logger.info("OpenCode Go selected but key/base URL is missing; AI disabled")
+        return None
+    if ai.provider == "deepseek" and secrets.deepseek_api_key:
+        return DeepSeekClient(
+            secrets.deepseek_api_key.get_secret_value(),
+            base_url=ai.deepseek_base_url,
+            model=ai.deepseek_model,
+        )
+    return None
+
+
+def record_ai_call(
+    database: Database,
+    *,
+    provider: str,
+    model: str,
+    event_id: str | None,
+    status: str,
+    prompt_version: str,
+    latency_ms: int,
+    usage: dict[str, Any] | None,
+    error: str | None = None,
+) -> None:
+    total_tokens = 0
+    if usage:
+        total_tokens = int(
+            usage.get("total_tokens")
+            or (usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0))
+        )
+    with database.session() as session:
+        session.add(
+            AICallLog(
+                provider=provider,
+                model=model,
+                event_id=event_id,
+                status=status,
+                prompt_version=prompt_version,
+                latency_ms=latency_ms,
+                total_tokens=total_tokens,
+                error=(error or "")[:500] or None,
+            )
+        )
+
+
 class NewsAIAnalyzer:
     """Select a provider, enforce budget, and return validated JSON analysis."""
 
@@ -68,7 +128,7 @@ class NewsAIAnalyzer:
         self.settings = settings
         self.database = database
         self.budget = AIBudget(database, settings.ai.max_event_calls)
-        self.client = self._build_client()
+        self.client = build_ai_client(settings)
         self.system_prompt = (PROMPT_DIR / "news_v1_system.txt").read_text(encoding="utf-8")
         self.user_template = (PROMPT_DIR / "news_v1_user.txt").read_text(encoding="utf-8")
         self._last_error: str | None = None
@@ -89,31 +149,6 @@ class NewsAIAnalyzer:
     def last_error(self) -> str | None:
         return self._last_error
 
-    def _build_client(self):  # noqa: ANN202
-        ai = self.settings.ai
-        if not ai.enabled:
-            return None
-        secrets = get_secrets()
-        if ai.provider == "opencode_go":
-            key = secrets.opencode_go_api_key
-            base_url = secrets.opencode_go_base_url or ai.opencode_go_base_url
-            if key and base_url:
-                return OpenCodeGoClient(
-                    key.get_secret_value(),
-                    base_url=base_url,
-                    model=ai.model,
-                    variant=ai.variant or None,
-                )
-            logger.info("OpenCode Go selected but key/base URL is missing; AI disabled")
-            return None
-        if ai.provider == "deepseek" and secrets.deepseek_api_key:
-            return DeepSeekClient(
-                secrets.deepseek_api_key.get_secret_value(),
-                base_url=ai.deepseek_base_url,
-                model=ai.deepseek_model,
-            )
-        return None
-
     def _log_call(
         self,
         *,
@@ -123,30 +158,22 @@ class NewsAIAnalyzer:
         usage: dict[str, Any] | None,
         error: str | None = None,
     ) -> None:
-        total_tokens = 0
-        if usage:
-            total_tokens = int(
-                usage.get("total_tokens")
-                or (usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0))
-            )
-        with self.database.session() as session:
-            session.add(
-                AICallLog(
-                    provider=self.provider_name or "",
-                    model=self.model_identifier or "",
-                    event_id=event_id,
-                    status=status,
-                    prompt_version=PROMPT_VERSION,
-                    latency_ms=latency_ms,
-                    total_tokens=total_tokens,
-                    error=(error or "")[:500] or None,
-                )
-            )
+        record_ai_call(
+            self.database,
+            provider=self.provider_name or "",
+            model=self.model_identifier or "",
+            event_id=event_id,
+            status=status,
+            prompt_version=PROMPT_VERSION,
+            latency_ms=latency_ms,
+            usage=usage,
+            error=error,
+        )
 
-    def analyze(self, draft) -> dict[str, Any] | None:  # noqa: ANN001
+    def analyze(self, draft, *, force: bool = False) -> dict[str, Any] | None:  # noqa: ANN001
         if not self.enabled or self.client is None:
             return None
-        if self.settings.ai.high_impact_only and not draft.is_high_impact:
+        if not force and self.settings.ai.high_impact_only and not draft.is_high_impact:
             return None
         if not self.budget.can_call():
             self._last_error = "daily AI call budget exhausted"

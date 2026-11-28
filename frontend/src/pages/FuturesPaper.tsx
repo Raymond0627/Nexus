@@ -2,24 +2,31 @@ import { useMemo, useState } from "react";
 import { sendJson } from "../api";
 import { useApi } from "../hooks/useApi";
 import type {
-  CandlePoint,
   CandlesResponse,
   FuturesAccount,
   FuturesActionResponse,
   FuturesMarketResponse,
+  FuturesOrderBookResponse,
   FuturesRiskResponse,
   FuturesSignalRow,
   FuturesSignalsResponse,
 } from "../types";
-import { StatCard } from "../components/StatCard";
+import { FuturesChart } from "../components/FuturesChart";
 import { StatusBadge, toneForBias } from "../components/StatusBadge";
 import {
+  formatCompact,
   formatPercent,
   formatPrice,
   formatScore,
   formatTime,
   titleCase,
 } from "../format";
+
+const TIMEFRAMES = [
+  { label: "1m", seconds: 60 },
+  { label: "5m", seconds: 300 },
+  { label: "15m", seconds: 900 },
+];
 
 function money(value: number): string {
   return `$${value.toLocaleString("en-US", {
@@ -38,37 +45,42 @@ function liquidationPrice(
   return entry * (1 + 1 / leverage - maintenancePct / 100);
 }
 
-function MiniChart({ points }: { points: CandlePoint[] }) {
-  if (points.length < 2) {
+function OrderBook({ data }: { data: FuturesOrderBookResponse | null }) {
+  if (!data || (data.bids.length === 0 && data.asks.length === 0)) {
     return (
       <div className="empty-state">
-        No 1m candles yet. Run the futures-data download to populate the fast chart.
+        {data?.error ? `Depth unavailable: ${data.error}` : "Waiting for depth…"}
       </div>
     );
   }
-  const width = 760;
-  const height = 180;
-  const padding = 10;
-  const closes = points.map((point) => point.close);
-  const min = Math.min(...closes);
-  const max = Math.max(...closes);
-  const span = max - min || Math.max(0.0001, max * 0.001);
-  const path = points
-    .map((point, index) => {
-      const x = padding + (index / (points.length - 1)) * (width - padding * 2);
-      const y = height - padding - ((point.close - min) / span) * (height - padding * 2);
-      return `${x.toFixed(2)},${y.toFixed(2)}`;
-    })
-    .join(" ");
+  const quantities = [...data.bids, ...data.asks].map((row) => row[1]);
+  const maxQty = Math.max(...quantities, 0.000001);
+  const bids = data.bids.slice(0, 10);
+  const asks = data.asks.slice(0, 10).reverse();
   return (
-    <div className="equity-chart">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="1 minute price chart">
-        <polyline points={path} fill="none" stroke="var(--accent)" strokeWidth="2" />
-      </svg>
-      <div className="equity-meta">
-        <span>Low {formatPrice(min)}</span>
-        <span>High {formatPrice(max)}</span>
-        <span>Last {formatPrice(closes[closes.length - 1])}</span>
+    <div className="orderbook">
+      <div className="ob-head"><span>Price (USDT)</span><span>Size</span></div>
+      <div className="ob-side asks">
+        {asks.map(([price, qty]) => (
+          <div className="ob-row ask" key={`a-${price}`}>
+            <span className="ob-bar" style={{ width: `${(qty / maxQty) * 100}%` }} />
+            <span className="ob-price">{formatPrice(price)}</span>
+            <span className="ob-qty">{qty.toFixed(4)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="ob-spread">
+        <strong>{formatPrice(data.asks[0]?.[0] ?? 0)}</strong>
+        <span>spread {formatPrice(data.spread)}</span>
+      </div>
+      <div className="ob-side bids">
+        {bids.map(([price, qty]) => (
+          <div className="ob-row bid" key={`b-${price}`}>
+            <span className="ob-bar" style={{ width: `${(qty / maxQty) * 100}%` }} />
+            <span className="ob-price">{formatPrice(price)}</span>
+            <span className="ob-qty">{qty.toFixed(4)}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -76,12 +88,12 @@ function MiniChart({ points }: { points: CandlePoint[] }) {
 
 export function FuturesPaper() {
   const account = useApi<FuturesAccount>("/api/futures/account", undefined, {
-    ttlMs: 1000,
-    refreshMs: 2000,
+    ttlMs: 500,
+    refreshMs: 1000,
   });
   const market = useApi<FuturesMarketResponse>("/api/futures/market", undefined, {
-    ttlMs: 1500,
-    refreshMs: 2000,
+    ttlMs: 500,
+    refreshMs: 1000,
   });
   const signals = useApi<FuturesSignalsResponse>("/api/futures/signals", undefined, {
     ttlMs: 3000,
@@ -92,6 +104,7 @@ export function FuturesPaper() {
     refreshMs: 4000,
   });
   const [symbol, setSymbol] = useState("BTC/USDT");
+  const [intervalLabel, setIntervalLabel] = useState("1m");
   const [side, setSide] = useState<"long" | "short">("long");
   const [margin, setMargin] = useState("250");
   const [leverage, setLeverage] = useState("3");
@@ -102,14 +115,21 @@ export function FuturesPaper() {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const interval = TIMEFRAMES.find((item) => item.label === intervalLabel) ?? TIMEFRAMES[0];
   const candles = useApi<CandlesResponse>(
     "/api/assets/candles",
-    { symbol, timeframe: "1m", limit: 120 },
+    { symbol, timeframe: intervalLabel, limit: 240 },
     { ttlMs: 5000, refreshMs: 10000 },
+  );
+  const orderBook = useApi<FuturesOrderBookResponse>(
+    "/api/futures/orderbook",
+    { symbol, limit: 10 },
+    { ttlMs: 500, refreshMs: 1000 },
   );
 
   const quote = market.data?.quotes.find((item) => item.symbol === symbol);
   const mark = quote?.mark_price ?? 0;
+  const change = quote?.change_24h_pct ?? 0;
   const leverageNumber = Number(leverage) || 1;
   const marginNumber = Number(margin) || 0;
   const maintenance = Number(risk.data?.limits.maintenance_margin_pct ?? 0.5);
@@ -131,7 +151,13 @@ export function FuturesPaper() {
   );
 
   async function refreshAll() {
-    await Promise.all([account.reload(), market.reload(), signals.reload(), risk.reload()]);
+    await Promise.all([
+      account.reload(),
+      market.reload(),
+      signals.reload(),
+      risk.reload(),
+      orderBook.reload(),
+    ]);
   }
 
   async function act(key: string, action: () => Promise<FuturesActionResponse>) {
@@ -210,10 +236,10 @@ export function FuturesPaper() {
       <div className="page-heading">
         <div>
           <div className="eyebrow">PAPER FUTURES · LONG / SHORT</div>
-          <h1>Fast paper perpetuals</h1>
+          <h1>Perpetual scalping terminal</h1>
           <p className="muted">
-            Simulated perpetual futures with leverage, shorts, mark-price fills, funding, and
-            liquidation. Paper only; no live order path exists.
+            1m candles, one-second mark updates, leverage, shorts, funding, liquidation, and
+            auto-paper. Paper only; no live order path exists.
           </p>
         </div>
         <div className="heading-actions">
@@ -237,25 +263,13 @@ export function FuturesPaper() {
         </div>
       ) : null}
 
-      <div className="stat-grid">
-        <StatCard label="Futures equity" value={money(state.equity)} hint={`Cash ${money(state.cash)}`} />
-        <StatCard
-          label="Available margin"
-          value={money(state.available_margin)}
-          hint={`${money(state.margin_used)} locked`}
-        />
-        <StatCard
-          label="Unrealized P&L"
-          value={money(state.unrealized_pnl)}
-          hint={`Fees ${money(state.fees_paid)} · funding ${money(state.funding_paid)}`}
-          tone={state.unrealized_pnl >= 0 ? "positive" : "negative"}
-        />
-        <StatCard
-          label="Today's P&L"
-          value={formatPercent(state.today_pnl_pct)}
-          hint={`Daily stop -${state.daily_loss_limit_pct.toFixed(2)}%`}
-          tone={state.today_pnl_pct >= 0 ? "positive" : "negative"}
-        />
+      <div className="futures-account-bar">
+        <div><span>Equity</span><strong>{money(state.equity)}</strong></div>
+        <div><span>Available</span><strong>{money(state.available_margin)}</strong></div>
+        <div><span>Margin used</span><strong>{money(state.margin_used)}</strong></div>
+        <div><span>Unrealized</span><strong className={state.unrealized_pnl >= 0 ? "positive" : "negative"}>{money(state.unrealized_pnl)}</strong></div>
+        <div><span>Today</span><strong className={state.today_pnl_pct >= 0 ? "positive" : "negative"}>{formatPercent(state.today_pnl_pct)}</strong></div>
+        <div><span>Fees / funding</span><strong>{money(state.fees_paid)} / {money(state.funding_paid)}</strong></div>
       </div>
 
       <div className="check-strip">
@@ -271,180 +285,168 @@ export function FuturesPaper() {
         ))}
       </div>
 
-      <div className="two-column wide-left">
-        <section className="card">
-          <div className="card-heading">
-            <div>
-              <div className="eyebrow">TICKET</div>
-              <h2>{symbol} · {side === "long" ? "Long" : "Short"}</h2>
+      <div className="futures-terminal">
+        <section className="card futures-chart-card">
+          <div className="futures-market-header">
+            <select
+              className="futures-symbol-select"
+              value={symbol}
+              onChange={(event) => setSymbol(event.target.value)}
+            >
+              {(market.data?.quotes ?? []).map((item) => (
+                <option key={item.symbol} value={item.symbol}>{item.symbol}</option>
+              ))}
+            </select>
+            <div className="futures-price-block">
+              <strong className={change >= 0 ? "positive" : "negative"}>{formatPrice(mark)}</strong>
+              <span className={change >= 0 ? "positive" : "negative"}>
+                {formatPercent(change)} 24h
+              </span>
             </div>
-            <span className="muted">
-              {quote ? `Mark ${formatPrice(quote.mark_price)}` : "No mark"}
-              {quote ? ` · funding ${formatPercent(quote.funding_rate * 100, 4)}` : ""}
-            </span>
-          </div>
-
-          <div className="futures-ticket-grid">
-            <label className="field">
-              <span>Symbol</span>
-              <select
-                className="select-input"
-                value={symbol}
-                onChange={(event) => setSymbol(event.target.value)}
-              >
-                {(market.data?.quotes ?? []).map((item) => (
-                  <option key={item.symbol} value={item.symbol}>{item.symbol}</option>
-                ))}
-              </select>
-            </label>
-            <div className="field">
-              <span>Side</span>
-              <div className="side-toggle">
-                <button
-                  className={`button ${side === "long" ? "side-long active" : "side-long"}`}
-                  onClick={() => setSide("long")}
-                >
-                  Long
-                </button>
-                <button
-                  className={`button ${side === "short" ? "side-short active" : "side-short"}`}
-                  onClick={() => setSide("short")}
-                >
-                  Short
-                </button>
-              </div>
+            <div className="futures-stat-inline">
+              <span>Mark <strong>{formatPrice(mark)}</strong></span>
+              <span>Funding <strong>{formatPercent((quote?.funding_rate ?? 0) * 100, 4)}</strong></span>
+              <span>24h vol <strong>{formatCompact(quote?.quote_volume ?? 0)}</strong></span>
             </div>
-            <label className="field">
-              <span>Margin (USDT)</span>
-              <input
-                className="ticket-input"
-                type="number"
-                min="10"
-                step="10"
-                value={margin}
-                onChange={(event) => setMargin(event.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>Leverage</span>
-              <select
-                className="select-input"
-                value={leverage}
-                onChange={(event) => setLeverage(event.target.value)}
+            <div className="timeframe-toggle">
+              {TIMEFRAMES.map((item) => (
+                <button
+                  key={item.label}
+                  className={`tb-btn ${intervalLabel === item.label ? "active" : ""}`}
+                  onClick={() => setIntervalLabel(item.label)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <FuturesChart
+            candles={candles.data?.points ?? []}
+            livePrice={mark || null}
+            intervalSeconds={interval.seconds}
+            symbol={symbol}
+          />
+          <div className="chart-foot">
+            <span>{candles.data?.count ?? 0} candles</span>
+            <span>Mark updated {formatTime(quote?.updated_at ?? null)}</span>
+            <span>{quote?.age_seconds != null ? `${quote.age_seconds.toFixed(1)}s old` : "waiting for mark"}</span>
+          </div>
+        </section>
+
+        <aside className="futures-rail">
+          <section className="card futures-ticket-card">
+            <div className="ticket-title">
+              <strong>{symbol}</strong>
+              <span>Cross margin · isolated</span>
+            </div>
+            <div className="side-toggle">
+              <button
+                className={`button side-long ${side === "long" ? "active" : ""}`}
+                onClick={() => setSide("long")}
               >
-                {Array.from({ length: Math.floor(state.max_leverage) }, (_, index) => index + 1).map(
-                  (value) => (
-                    <option key={value} value={value}>{value}x</option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label className="field">
-              <span>Stop price (optional)</span>
+                Buy / Long
+              </button>
+              <button
+                className={`button side-short ${side === "short" ? "active" : ""}`}
+                onClick={() => setSide("short")}
+              >
+                Sell / Short
+              </button>
+            </div>
+            <div className="futures-ticket-grid compact">
+              <label className="field">
+                <span>Margin (USDT)</span>
+                <input
+                  className="ticket-input"
+                  type="number"
+                  min="10"
+                  step="10"
+                  value={margin}
+                  onChange={(event) => setMargin(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Leverage</span>
+                <select
+                  className="select-input"
+                  value={leverage}
+                  onChange={(event) => setLeverage(event.target.value)}
+                >
+                  {Array.from({ length: Math.floor(state.max_leverage) }, (_, index) => index + 1).map(
+                    (value) => (
+                      <option key={value} value={value}>{value}x</option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label className="field">
+                <span>Stop price</span>
+                <input
+                  className="ticket-input"
+                  type="number"
+                  step="any"
+                  placeholder={requiresStop ? "required" : "optional"}
+                  value={stop}
+                  onChange={(event) => setStop(event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Take profit</span>
+                <input
+                  className="ticket-input"
+                  type="number"
+                  step="any"
+                  placeholder="optional"
+                  value={takeProfit}
+                  onChange={(event) => setTakeProfit(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="estimate-box compact">
+              <div><span>Notional</span><strong>{money(estimatedNotional)}</strong></div>
+              <div><span>Qty</span><strong>{estimatedQuantity.toFixed(6)}</strong></div>
+              <div><span>Liq.</span><strong>{estimatedLiquidation ? formatPrice(estimatedLiquidation) : "—"}</strong></div>
+              <div><span>Fee</span><strong>{money(estimatedNotional * state.taker_fee_pct / 100)}</strong></div>
+            </div>
+            <label className="checkbox-field">
               <input
-                className="ticket-input"
-                type="number"
-                step="any"
-                placeholder="auto-managed by you"
-                value={stop}
-                onChange={(event) => setStop(event.target.value)}
+                type="checkbox"
+                checked={autoPaper}
+                onChange={(event) => setAutoPaper(event.target.checked)}
               />
+              <span>Auto-paper fill</span>
             </label>
-            <label className="field">
-              <span>Take profit (optional)</span>
-              <input
-                className="ticket-input"
-                type="number"
-                step="any"
-                placeholder="price"
-                value={takeProfit}
-                onChange={(event) => setTakeProfit(event.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="estimate-box">
-            <div><span>Notional</span><strong>{money(estimatedNotional)}</strong></div>
-            <div><span>Quantity</span><strong>{estimatedQuantity.toFixed(6)}</strong></div>
-            <div><span>Est. liquidation</span><strong>{estimatedLiquidation ? formatPrice(estimatedLiquidation) : "—"}</strong></div>
-            <div><span>Taker fee</span><strong>{money(estimatedNotional * state.taker_fee_pct / 100)}</strong></div>
-          </div>
-
-          <label className="checkbox-field">
-            <input
-              type="checkbox"
-              checked={autoPaper}
-              onChange={(event) => setAutoPaper(event.target.checked)}
-            />
-            <span>Auto-paper: fill immediately without a second approval</span>
-          </label>
-
-          <div className="button-row">
             <button
-              className="button approve"
+              className={`futures-submit ${side}`}
               disabled={busy !== null || !quote || requiresStop}
               onClick={() => void submit(autoPaper)}
             >
               {busy === (autoPaper ? "quick" : "queue")
                 ? "Working…"
                 : autoPaper
-                  ? "Auto-paper fill"
-                  : "Queue paper order"}
+                  ? `${side === "long" ? "Buy / Long" : "Sell / Short"} now`
+                  : `Queue ${side}`}
             </button>
-            {autoPaper ? (
-              <button
-                className="button secondary"
-                disabled={busy !== null || !quote || requiresStop}
-                onClick={() => void submit(false)}
-              >
-                Queue only
-              </button>
+            {requiresStop ? (
+              <div className="ticket-warning">Stop required at 10x or higher.</div>
             ) : null}
-          </div>
-          <p className="footnote">
-            Auto-paper skips the second click but still passes the same margin, fee, funding,
-            liquidation, position, and daily-loss checks. It never places a live order.
-            {requiresStop ? " A stop is required at 10x leverage or higher." : ""}
-          </p>
-        </section>
+            <p className="footnote">
+              Paper fills use mark price + slippage. Funding and liquidation are simulated.
+            </p>
+          </section>
 
-        <section className="card">
-          <div className="card-heading">
-            <div>
-              <div className="eyebrow">MARK WATCH</div>
-              <h2>{market.data?.count ?? 0} symbols</h2>
+          <section className="card futures-orderbook-card">
+            <div className="card-heading">
+              <div>
+                <div className="eyebrow">ORDER BOOK</div>
+                <h2>{symbol}</h2>
+              </div>
+              <span className="muted">{orderBook.data?.bids.length ?? 0} levels</span>
             </div>
-            <span className="muted">Refresh {2}s</span>
-          </div>
-          <div className="quote-list">
-            {(market.data?.quotes ?? []).map((item) => (
-              <button
-                className={`quote-row ${item.symbol === symbol ? "active" : ""}`}
-                key={item.symbol}
-                onClick={() => setSymbol(item.symbol)}
-              >
-                <span><strong>{item.symbol}</strong><small>{formatPercent(item.funding_rate * 100, 4)} funding</small></span>
-                <span className="numeric">{formatPrice(item.mark_price)}</span>
-              </button>
-            ))}
-          </div>
-          {market.data?.quotes.length === 0 ? (
-            <div className="empty-state">Mark feed is starting or unavailable; using spot snapshots.</div>
-          ) : null}
-        </section>
+            <OrderBook data={orderBook.data} />
+          </section>
+        </aside>
       </div>
-
-      <section className="card">
-        <div className="card-heading">
-          <div>
-            <div className="eyebrow">FAST CHART · {signals.data?.timeframe ?? "1m"}</div>
-            <h2>{symbol}</h2>
-          </div>
-          <span className="muted">{candles.data?.count ?? 0} candles</span>
-        </div>
-        {candles.error ? <div className="notice error">{candles.error}</div> : null}
-        <MiniChart points={candles.data?.points ?? []} />
-      </section>
 
       <section className="card">
         <div className="card-heading">

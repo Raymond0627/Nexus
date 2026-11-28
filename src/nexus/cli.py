@@ -12,6 +12,7 @@ from pathlib import Path
 
 from nexus.adapters.exchanges.binance import BinancePublicClient
 from nexus.ai.memory.obsidian import ObsidianClient, ObsidianError
+from nexus.ai.news_actions import NewsAIError, analyze_event
 from nexus.ai.router import NewsAIAnalyzer
 from nexus.core.logging import configure_logging
 from nexus.core.safety import assert_paper_mode
@@ -289,6 +290,47 @@ def command_news(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def command_news_ai(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    analyzed = 0
+    failed = 0
+    candidates = 0
+    try:
+        with database.session() as session:
+            query = session.query(NewsEvent).order_by(NewsEvent.published_at.desc())
+            if not args.include_low_impact:
+                query = query.filter(NewsEvent.is_high_impact.is_(True))
+            events = query.filter(NewsEvent.analysis_status != "ai").limit(args.limit).all()
+            candidates = len(events)
+            work = [
+                (
+                    event.event_id,
+                    event.title,
+                    [
+                        row.asset
+                        for row in session.query(NewsEventAsset)
+                        .filter(NewsEventAsset.event_id == event.event_id)
+                        .all()
+                    ],
+                )
+                for event in events
+            ]
+        for event_id, title, assets in work:
+            try:
+                analyze_event(settings, database, event_id, assets)
+                analyzed += 1
+                print(f"[ai] analyzed {event_id}: {title[:70]}")
+            except NewsAIError as exc:
+                failed += 1
+                print(f"[ai] skipped {event_id}: {exc}")
+                if "budget" in str(exc).lower() or "not configured" in str(exc).lower():
+                    break
+    finally:
+        database.dispose()
+    print(json.dumps({"analyzed": analyzed, "failed": failed, "candidates": candidates}))
+    return 0
+
+
 def command_derivatives(settings: Settings, _args: argparse.Namespace) -> int:
     database = _database(settings)
     stats = refresh_derivatives(settings, database)
@@ -467,6 +509,13 @@ def build_parser() -> argparse.ArgumentParser:
     news = sub.add_parser("news", help="Fetch and classify free RSS news")
     news.add_argument("--limit", type=int, default=None, help="Limit entries this cycle")
     news.add_argument("--no-ai", action="store_true", help="Rules only; skip LLM calls")
+    news_ai = sub.add_parser("news-ai", help="Run AI analysis on existing news events")
+    news_ai.add_argument("--limit", type=int, default=5)
+    news_ai.add_argument(
+        "--include-low-impact",
+        action="store_true",
+        help="Analyze all unanalysed events, not only high-impact ones",
+    )
     sub.add_parser("derivatives", help="Fetch Binance public futures metrics")
     sub.add_parser("onchain", help="Fetch free BTC/ETH on-chain metrics")
     sub.add_parser("macro", help="Fetch free DXY/SPX/US10Y macro proxies")
@@ -540,6 +589,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "health": command_health,
         "snapshots": command_snapshots,
         "news": command_news,
+        "news-ai": command_news_ai,
         "derivatives": command_derivatives,
         "onchain": command_onchain,
         "macro": command_macro,

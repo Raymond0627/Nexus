@@ -5,10 +5,12 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
+from nexus.ai.news_actions import NewsAIError, analyze_event, translate_event
 from nexus.api import queries
 from nexus.api.schemas import (
     AssetDetailResponse,
@@ -18,6 +20,7 @@ from nexus.api.schemas import (
     FuturesAccountResponse,
     FuturesActionResponse,
     FuturesMarketResponse,
+    FuturesOrderBookResponse,
     FuturesOrderRequest,
     FuturesRiskResponse,
     FuturesSignalsResponse,
@@ -53,6 +56,7 @@ from nexus.intelligence import futures_signals as futures_signal_engine
 from nexus.intelligence import signals as signal_engine
 from nexus.quant.model import latest_predictions
 from nexus.reporting.daily import render_daily_report
+from nexus.storage.models import NewsEvent, NewsEventAsset
 from nexus.storage.repositories import (
     add_event,
     get_asset,
@@ -273,6 +277,61 @@ def get_news_detail(
     event_id: str,
     session: Session = Depends(get_session),
 ) -> dict:
+    detail = queries.news_detail(session, event_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Unknown news event: {event_id}")
+    return detail
+
+
+@router.post("/news/{event_id}/translate", response_model=NewsDetailResponse)
+def translate_news_event(
+    event_id: str,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    event = session.get(NewsEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=f"Unknown news event: {event_id}")
+    session.commit()
+    try:
+        translate_event(
+            get_settings_from_app(request),
+            request.app.state.database,
+            event_id,
+        )
+    except NewsAIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.expire_all()
+    detail = queries.news_detail(session, event_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Unknown news event: {event_id}")
+    return detail
+
+
+@router.post("/news/{event_id}/analyze", response_model=NewsDetailResponse)
+def analyze_news_event(
+    event_id: str,
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    event = session.get(NewsEvent, event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=f"Unknown news event: {event_id}")
+    assets = [
+        row.asset
+        for row in session.query(NewsEventAsset).filter(NewsEventAsset.event_id == event_id).all()
+    ]
+    session.commit()
+    try:
+        analyze_event(
+            get_settings_from_app(request),
+            request.app.state.database,
+            event_id,
+            assets,
+        )
+    except NewsAIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    session.expire_all()
     detail = queries.news_detail(session, event_id)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Unknown news event: {event_id}")
@@ -570,6 +629,7 @@ def _futures_market(session: Session, request: Request) -> dict:
     rows = []
     for symbol in symbols:
         quote = live.get(symbol)
+        snapshot = snapshots.get(symbol)
         if quote is not None:
             rows.append(
                 {
@@ -582,10 +642,11 @@ def _futures_market(session: Session, request: Request) -> dict:
                     else None,
                     "updated_at": quote.updated_at.isoformat(),
                     "age_seconds": max(0.0, (now - quote.updated_at).total_seconds()),
+                    "change_24h_pct": (float(snapshot.change_24h_pct) if snapshot else 0.0),
+                    "quote_volume": (float(snapshot.quote_volume) if snapshot else 0.0),
                 }
             )
             continue
-        snapshot = snapshots.get(symbol)
         if snapshot is None or snapshot.last_price <= 0:
             continue
         observed = snapshot.observed_at
@@ -601,9 +662,54 @@ def _futures_market(session: Session, request: Request) -> dict:
                 "next_funding_time": None,
                 "updated_at": observed.isoformat(),
                 "age_seconds": max(0.0, (now - observed).total_seconds()),
+                "change_24h_pct": float(snapshot.change_24h_pct),
+                "quote_volume": float(snapshot.quote_volume),
             }
         )
     return {"as_of": queries.as_of(), "count": len(rows), "quotes": rows}
+
+
+@router.get("/futures/orderbook", response_model=FuturesOrderBookResponse)
+def get_futures_orderbook(
+    request: Request,
+    symbol: str = Query(..., min_length=3, max_length=32),
+    limit: int = Query(default=10, ge=5, le=20),
+) -> dict:
+    settings = get_settings_from_app(request)
+    normalized = symbol.upper().strip()
+    exchange_symbol = normalized.replace("/", "")
+    now = queries.as_of()
+    try:
+        response = httpx.get(
+            f"{settings.futures.mark_base_url.rstrip('/')}/fapi/v1/depth",
+            params={"symbol": exchange_symbol, "limit": limit},
+            timeout=5.0,
+            headers={"User-Agent": "nexus-crypto-ai/0.1.0 (paper futures depth)"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        bids = [[float(price), float(qty)] for price, qty in payload.get("bids", [])]
+        asks = [[float(price), float(qty)] for price, qty in payload.get("asks", [])]
+        spread = asks[0][0] - bids[0][0] if asks and bids else 0.0
+        return {
+            "as_of": now,
+            "symbol": normalized,
+            "bids": bids,
+            "asks": asks,
+            "spread": spread,
+            "updated_at": datetime.now(UTC).isoformat(),
+            "error": None,
+        }
+    except (httpx.HTTPError, TypeError, ValueError) as exc:
+        return {
+            "as_of": now,
+            "symbol": normalized,
+            "bids": [],
+            "asks": [],
+            "spread": 0.0,
+            "updated_at": datetime.now(UTC).isoformat(),
+            "error": str(exc)[:200],
+        }
 
 
 @router.get("/futures/market", response_model=FuturesMarketResponse)

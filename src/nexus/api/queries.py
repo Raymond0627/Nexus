@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from nexus import __version__
+from nexus.ai.news_actions import detect_language
 from nexus.core.settings import Settings, get_secrets
 from nexus.intelligence.technical.features import compute_features, summarize
 from nexus.storage.models import (
@@ -419,6 +420,8 @@ def _news_row(event: NewsEvent, assets: list[str]) -> dict[str, Any]:
         "cluster_id": event.cluster_id,
         "analysis_status": event.analysis_status,
         "model": event.model,
+        "language_hint": detect_language(f"{event.title} {event.summary}"),
+        "has_translation": bool(event.translation_json),
     }
 
 
@@ -461,6 +464,12 @@ def news_detail(session: Session, event_id: str) -> dict[str, Any] | None:
             analysis = json.loads(event.analysis_json)
         except (TypeError, ValueError):
             analysis = None
+    translation = None
+    if event.translation_json:
+        try:
+            translation = json.loads(event.translation_json)
+        except (TypeError, ValueError):
+            translation = None
     cluster_members = 1
     if event.cluster_id:
         cluster = session.get(NewsCluster, event.cluster_id)
@@ -470,6 +479,7 @@ def news_detail(session: Session, event_id: str) -> dict[str, Any] | None:
         {
             "summary": event.summary,
             "analysis": analysis,
+            "translation": translation,
             "prompt_version": event.prompt_version,
             "cluster_members": cluster_members,
         }

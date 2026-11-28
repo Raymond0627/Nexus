@@ -129,6 +129,7 @@ class NewsEvent(Base):
     is_high_impact: Mapped[bool] = mapped_column(Boolean, default=False)
     analysis_status: Mapped[str] = mapped_column(String(24), default="rules")
     analysis_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translation_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     prompt_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

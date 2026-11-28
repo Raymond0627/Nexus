@@ -65,6 +65,7 @@ public market data works without any key.
 .\.venv\Scripts\python.exe -m nexus.cli download --days 365 --timeframes 1h 4h 1d
 .\.venv\Scripts\python.exe -m nexus.cli features
 .\.venv\Scripts\python.exe -m nexus.cli news --no-ai
+.\.venv\Scripts\python.exe -m nexus.cli news-ai --limit 5
 .\.venv\Scripts\python.exe -m nexus.cli onchain
 .\.venv\Scripts\python.exe -m nexus.cli derivatives
 .\.venv\Scripts\python.exe -m nexus.cli macro
@@ -217,6 +218,8 @@ The production build cold-loads the overview shell in about 100 ms.
 | `GET /api/assets/candles?symbol=BTC/USDT&timeframe=1h&limit=300` | Chart points + indicators |
 | `GET /api/news` | Filtered news events |
 | `GET /api/news/{event_id}` | Event detail, facts, interpretation, uncertainties |
+| `POST /api/news/{event_id}/analyze` | Run or re-run AI analysis on a stored event |
+| `POST /api/news/{event_id}/translate` | Translate a stored non-English event |
 | `GET /api/intelligence/technical` | Regime counts, top/weak technical scores |
 | `GET /api/intelligence/news` | News counts, latest events, engine status |
 | `GET /api/intelligence/derivatives` | Funding, OI, long/short, taker ratio |
@@ -269,6 +272,11 @@ volatility regimes, deterministic technical score. Higher-timeframe merges use
   asset mapping, event taxonomy, source credibility, VADER direction score.
 - Relevance filter removes non-crypto/technology noise.
 - Optional AI analysis for high-impact events via OpenCode Go/DeepSeek.
+- Stored events expose **Analyze with AI** and **Translate to English** buttons.
+  Translations are cached in `translation_json`; analysis is stored with model
+  and prompt provenance.
+- `python -m nexus.cli news-ai --limit 5` backfills unanalysed high-impact events.
+  Existing rules-only events are not automatically re-analysed by the news cycle.
 
 ### Derivatives
 
@@ -471,7 +479,7 @@ scripts/                   Windows launchers
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Current suite: **56 passed**. It covers settings/safety, universe filtering,
+Current suite: **59 passed**. It covers settings/safety, universe filtering,
 candle validation, indicators and causality, feature regressions,
 multi-timeframe no-look-ahead, news RSS/dedupe/clustering/taxonomy, derivatives
 and on-chain/macro adapters, API contracts, paper-order lifecycle, rejection,
@@ -493,6 +501,8 @@ reported with its limitations; it is not a promise of returns.
   to 30x is available in paper only and can lose the isolated margin quickly.
 - Only assets with a live Binance USD-M mark can produce tradeable futures
   signals. Spot-only universe assets are excluded from execution.
+- Language detection is a script-based heuristic. Translation is AI-assisted,
+  cached, and should be spot-checked against the original source.
 - The prediction holdout AUC is modest (≈0.60). The model is a research baseline,
   not an edge. The event study is optimistic because cross-asset trades can
   overlap and funding/impact are not modelled.

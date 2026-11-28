@@ -154,11 +154,14 @@ class NewsRow(BaseModel):
     cluster_id: str | None = None
     analysis_status: str
     model: str | None = None
+    language_hint: str = "en"
+    has_translation: bool = False
 
 
 class NewsDetailResponse(NewsRow):
     summary: str
     analysis: dict | None = None
+    translation: dict | None = None
     prompt_version: str | None = None
     cluster_members: int = 1
 
@@ -472,12 +475,24 @@ class FuturesMarketQuote(BaseModel):
     next_funding_time: str | None = None
     updated_at: str
     age_seconds: float
+    change_24h_pct: float = 0.0
+    quote_volume: float = 0.0
 
 
 class FuturesMarketResponse(BaseModel):
     as_of: str
     count: int
     quotes: list[FuturesMarketQuote]
+
+
+class FuturesOrderBookResponse(BaseModel):
+    as_of: str
+    symbol: str
+    bids: list[list[float]]
+    asks: list[list[float]]
+    spread: float
+    updated_at: str
+    error: str | None = None
 
 
 class FuturesOrderRequest(BaseModel):

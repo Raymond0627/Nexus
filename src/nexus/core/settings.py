@@ -93,7 +93,7 @@ class FuturesConfig(BaseModel):
     daily_loss_limit_pct: float = Field(default=2.0, gt=0, le=20)
     min_signal_strength: float = Field(default=0.15, ge=0, le=1)
     max_spread_bps: float = Field(default=10.0, gt=0, le=100)
-    mark_refresh_seconds: int = Field(default=2, ge=2, le=60)
+    mark_refresh_seconds: int = Field(default=1, ge=1, le=60)
     mark_base_url: str = "https://fapi.binance.com"
     kill_switch_file: str = "data/STOP_TRADING"
 
