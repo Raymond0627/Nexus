@@ -61,6 +61,7 @@ from nexus.execution import paper as paper_engine
 from nexus.execution.bot_backtest import latest_bot_backtest
 from nexus.execution.futures_paper import FuturesPaperError
 from nexus.execution.paper import PaperError
+from nexus.execution.strategies import STRATEGIES
 from nexus.intelligence import futures_signals as futures_signal_engine
 from nexus.intelligence import signals as signal_engine
 from nexus.quant.model import latest_directional_predictions, latest_predictions
@@ -1028,6 +1029,76 @@ def get_bot_detail(
     if bot is None:
         raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
     return bot
+
+
+@router.get("/bots/{key}/signals")
+def get_bot_signals(
+    key: str,
+    request: Request,
+    limit: int = 3,
+) -> dict:
+    settings = get_settings_from_app(request)
+    database = request.app.state.database
+    detail = bot_engine.bot_detail(settings, database, _futures_feed(request), key)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
+    with database.session() as session:
+        snapshot = bot_engine.intelligence_snapshot(session, settings, database)
+        candidates = bot_engine.strategy_signals(key, snapshot, settings)
+    equity = float(detail["equity"])
+    leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
+    risk_budget = equity * settings.bots.risk_per_trade_pct / 100.0
+    strategy = STRATEGIES[key]
+    rows: list[dict] = []
+    for candidate in candidates:
+        price = candidate.get("price")
+        if price is None or float(price) <= 0:
+            continue
+        price = float(price)
+        stop_distance = float(candidate["stop_distance"])
+        notional = min(risk_budget / stop_distance, equity * 1.5)
+        margin = min(notional / leverage, equity * 0.2)
+        if margin < 10:
+            continue
+        side = str(candidate["side"])
+        if side == "long":
+            stop_price = price * (1.0 - stop_distance)
+            take_profit_price = price * (1.0 + stop_distance * strategy.tp_multiple)
+        else:
+            stop_price = price * (1.0 + stop_distance)
+            take_profit_price = price * (1.0 - stop_distance * strategy.tp_multiple)
+        rows.append(
+            {
+                "symbol": candidate["symbol"],
+                "base": candidate["asset"],
+                "side": side,
+                "score": round(float(candidate["score"]), 4),
+                "confidence": round(float(candidate["confidence"]), 4),
+                "price": round(price, 8),
+                "margin": round(margin, 2),
+                "leverage": leverage,
+                "notional": round(margin * leverage, 2),
+                "stop_price": round(stop_price, 8),
+                "take_profit_price": round(take_profit_price, 8),
+                "stop_distance_pct": round(stop_distance * 100.0, 2),
+                "technical_score": round(float(candidate["technical"]), 4),
+                "news_score": round(float(candidate["news"]), 4),
+                "ai_news_score": round(float(candidate["ai_news"]), 4),
+                "onchain_score": round(float(candidate["onchain"]), 4),
+                "derivatives_score": round(float(candidate["derivative"]), 4),
+                "macro_score": round(float(candidate["macro"]), 4),
+                "breadth_score": round(float(candidate["breadth"]), 4),
+                "reasons": candidate["reasons"],
+            }
+        )
+        if len(rows) >= max(1, min(limit, 10)):
+            break
+    return {
+        "bot": key,
+        "name": detail["name"],
+        "count": len(rows),
+        "signals": rows,
+    }
 
 
 @router.post("/bots/{key}/start", response_model=BotToggleResponse)

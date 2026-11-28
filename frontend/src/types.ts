@@ -768,3 +768,33 @@ export interface BotBacktestResponse {
   live_only?: string[];
   disclaimer?: string;
 }
+
+export interface BotSignal {
+  symbol: string;
+  base: string;
+  side: string;
+  score: number;
+  confidence: number;
+  price: number;
+  margin: number;
+  leverage: number;
+  notional: number;
+  stop_price: number;
+  take_profit_price: number;
+  stop_distance_pct: number;
+  technical_score: number;
+  news_score: number;
+  ai_news_score: number;
+  onchain_score: number;
+  derivatives_score: number;
+  macro_score: number;
+  breadth_score: number;
+  reasons: string[];
+}
+
+export interface BotSignalsResponse {
+  bot: string;
+  name: string;
+  count: number;
+  signals: BotSignal[];
+}

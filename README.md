@@ -120,6 +120,11 @@ Open `/bots` in the dashboard. Each model has its own $10,000 paper account,
 1m entries, 5–30 minute holds, 0.25% risk per trade, and 3x default leverage
 (30x maximum). Bots are created **stopped**; press **Start bot** to enable one.
 
+The **Futures Paper** terminal now has a **Bots** tab. From there you can start
+or stop each bot, see its open positions and equity, and load the bot's current
+top signal into the manual futures ticket with **Use top signal**. The bots keep
+their own accounts; the manual ticket stays separate.
+
 | Model | Inputs | Holdout replay (Nov 23–28, 2026) |
 |---|---|---|
 | Momentum Rules | Technical, derivatives, breadth, live depth | +3.21%, 47.5% win rate, PF 1.34 |

@@ -1,7 +1,11 @@
 import { useMemo, useState } from "react";
-import { sendJson } from "../api";
+import { getJson, sendJson } from "../api";
 import { useApi } from "../hooks/useApi";
 import type {
+  BotSignalsResponse,
+  BotSummary,
+  BotToggleResponse,
+  BotsResponse,
   CandlesResponse,
   FuturesAccount,
   FuturesActionResponse,
@@ -33,7 +37,7 @@ const TIMEFRAMES = [
   { label: "4h", api: "4h", seconds: 14400 },
   { label: "1D", api: "1d", seconds: 86400 },
 ];
-const TAB_KEYS = ["positions", "orders", "history", "signals"] as const;
+const TAB_KEYS = ["positions", "orders", "history", "signals", "bots"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
 function money(value: number): string {
@@ -146,6 +150,10 @@ export function FuturesPaper() {
     ttlMs: 3000,
     refreshMs: 6000,
   });
+  const bots = useApi<BotsResponse>("/api/bots", undefined, {
+    ttlMs: 2000,
+    refreshMs: 5000,
+  });
   const risk = useApi<FuturesRiskResponse>("/api/futures/risk", undefined, {
     ttlMs: 2000,
     refreshMs: 4000,
@@ -158,7 +166,12 @@ export function FuturesPaper() {
   const [stop, setStop] = useState("");
   const [takeProfit, setTakeProfit] = useState("");
   const [autoPaper, setAutoPaper] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>("positions");
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const requested = new URLSearchParams(window.location.search).get("tab");
+    return requested && (TAB_KEYS as readonly string[]).includes(requested)
+      ? (requested as TabKey)
+      : "positions";
+  });
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -210,6 +223,7 @@ export function FuturesPaper() {
       account.reload(),
       market.reload(),
       signals.reload(),
+      bots.reload(),
       risk.reload(),
       orderBook.reload(),
       isOneSecond ? ticks.reload() : candles.reload(),
@@ -270,6 +284,50 @@ export function FuturesPaper() {
         take_profit_price: row.take_profit_price,
       }),
     );
+  }
+
+  async function toggleBot(bot: BotSummary) {
+    const action = bot.enabled ? "stop" : "start";
+    setBusy(`bot-${bot.key}`);
+    setNotice(null);
+    setActionError(null);
+    try {
+      const result = await sendJson<BotToggleResponse>(`/api/bots/${bot.key}/${action}`, "POST");
+      setNotice(result.message);
+      await bots.reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Bot action failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function useBotSignal(bot: BotSummary) {
+    setBusy(`bot-signal-${bot.key}`);
+    setNotice(null);
+    setActionError(null);
+    try {
+      const result = await getJson<BotSignalsResponse>(
+        `/api/bots/${bot.key}/signals?limit=1`,
+        { force: true, ttlMs: 0 },
+      );
+      const signal = result.signals[0];
+      if (!signal) {
+        setNotice(`${bot.name} has no qualifying signal right now.`);
+        return;
+      }
+      setSymbol(signal.symbol);
+      setSide(signal.side === "short" ? "short" : "long");
+      setMargin(String(Math.max(10, Math.round(signal.margin))));
+      setLeverage(String(signal.leverage));
+      setStop(signal.stop_price.toFixed(6));
+      setTakeProfit(signal.take_profit_price.toFixed(6));
+      setNotice(`Loaded ${bot.name} ${signal.side} ${signal.symbol} into the ticket`);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not load the bot signal");
+    } finally {
+      setBusy(null);
+    }
   }
 
   if (account.loading && !account.data) {
@@ -528,6 +586,7 @@ export function FuturesPaper() {
             ["orders", `Open orders (${pending.length})`],
             ["history", `Order history (${recent.length})`],
             ["signals", `Signals (${tradeableSignals.length})`],
+            ["bots", `Bots (${bots.data?.bots.length ?? 3})`],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -672,6 +731,80 @@ export function FuturesPaper() {
                 {signals.data?.rows.length === 0 ? <tr><td colSpan={10}><div className="empty-state">No futures signals yet.</div></td></tr> : null}
               </tbody>
             </table>
+          </div>
+        ) : null}
+
+        {activeTab === "bots" ? (
+          <div className="futures-bots">
+            {(bots.data?.bots ?? []).map((bot) => (
+              <div className={`futures-bot ${bot.enabled ? "running" : ""}`} key={bot.key}>
+                <div className="futures-bot-head">
+                  <div>
+                    <strong>{bot.name}</strong>
+                    <div className="muted table-note">
+                      {titleCase(bot.strategy.replace("_", " "))} · {bot.model_version ?? "rules only"}
+                    </div>
+                  </div>
+                  <StatusBadge
+                    label={bot.enabled ? "Running" : "Stopped"}
+                    tone={bot.enabled ? "green" : "gray"}
+                    dot
+                  />
+                </div>
+                <div className="futures-bot-metrics">
+                  <span>Equity <strong>{money(bot.equity)}</strong></span>
+                  <span>
+                    Net{" "}
+                    <strong className={bot.net_profit >= 0 ? "positive" : "negative"}>
+                      {money(bot.net_profit)}
+                    </strong>
+                  </span>
+                  <span>Win <strong>{formatPercent(bot.win_rate, 1)}</strong></span>
+                  <span>PF <strong>{bot.profit_factor ? formatScore(bot.profit_factor) : "—"}</strong></span>
+                  <span>DD <strong className="negative">{formatPercent(bot.max_drawdown_pct)}</strong></span>
+                  <span>Trades <strong>{bot.trades}</strong></span>
+                </div>
+                {bot.open_positions.length ? (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr><th>Asset</th><th>Side</th><th>Entry</th><th>Mark</th><th>uPnL</th></tr>
+                      </thead>
+                      <tbody>
+                        {bot.open_positions.slice(0, 5).map((position) => (
+                          <tr key={position.id}>
+                            <td>{position.symbol}</td>
+                            <td>{titleCase(position.side)}</td>
+                            <td className="numeric">{formatPrice(position.entry_price)}</td>
+                            <td className="numeric">{formatPrice(position.mark_price)}</td>
+                            <td className={`numeric ${position.unrealized_pnl >= 0 ? "positive" : "negative"}`}>
+                              {money(position.unrealized_pnl)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <div className="muted table-note">No open bot positions.</div>}
+                <div className="button-row">
+                  <button
+                    className={`button ${bot.enabled ? "secondary" : "approve"}`}
+                    disabled={busy !== null}
+                    onClick={() => void toggleBot(bot)}
+                  >
+                    {busy === `bot-${bot.key}` ? "Working…" : bot.enabled ? "Stop bot" : "Start bot"}
+                  </button>
+                  <button
+                    className="button secondary"
+                    disabled={busy !== null}
+                    onClick={() => void useBotSignal(bot)}
+                  >
+                    {busy === `bot-signal-${bot.key}` ? "Loading…" : "Use top signal"}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {!bots.data?.bots.length ? <div className="empty-state">Bot accounts loading…</div> : null}
           </div>
         ) : null}
       </section>

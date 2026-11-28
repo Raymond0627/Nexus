@@ -3109,3 +3109,66 @@ tbody tr:hover {
 .backtest-card .bot-equity-chart {
   margin-bottom: 12px;
 }
+
+/* Bots inside the futures terminal */
+.futures-bots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.futures-bot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.futures-bot.running {
+  border-color: var(--green);
+}
+
+.futures-bot-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.futures-bot-head strong {
+  font-size: 12px;
+}
+
+.futures-bot-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 10px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.futures-bot-metrics strong {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.futures-bot .table-wrap {
+  max-height: 120px;
+  overflow: auto;
+}
+
+.futures-bot .button-row {
+  margin-top: auto;
+}
+
+@media (max-width: 1100px) {
+  .futures-bots {
+    grid-template-columns: 1fr;
+  }
+}
