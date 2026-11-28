@@ -2684,3 +2684,277 @@ tbody tr:hover {
     min-height: 0;
   }
 }
+
+/* Global dark theme to match the futures terminal */
+:root {
+  --bg: #0b0e11;
+  --surface: #151a21;
+  --surface-soft: #1e2329;
+  --ink: #eaecef;
+  --ink-soft: #b7bdc6;
+  --muted: #848e9c;
+  --line: #2b3139;
+  --line-strong: #3a424d;
+  --accent: #fcd535;
+  --accent-strong: #fcd535;
+  --accent-soft: rgba(252, 213, 53, 0.12);
+  --blue: #3b82f6;
+  --blue-soft: rgba(59, 130, 246, 0.12);
+  --green: #0ecb81;
+  --green-soft: rgba(14, 203, 129, 0.12);
+  --red: #f6465d;
+  --red-soft: rgba(246, 70, 93, 0.12);
+  --amber: #f0b90b;
+  --amber-soft: rgba(240, 185, 11, 0.12);
+  --purple: #a78bfa;
+  --shadow: none;
+}
+
+body {
+  background: #0b0e11;
+  color: var(--ink);
+}
+
+.sidebar {
+  background: #0f1318;
+  border-right-color: #1e2329;
+}
+
+.topbar {
+  background: rgba(11, 14, 17, 0.92);
+  border-bottom-color: #1e2329;
+}
+
+.page-footer,
+.sidebar-version,
+.nav-heading,
+.nav-item.disabled {
+  color: #6f7883;
+}
+
+.brand-mark {
+  background: linear-gradient(145deg, #fcd535, #d9a441);
+  color: #0b0e11;
+  box-shadow: 0 8px 18px rgba(252, 213, 53, 0.16);
+}
+
+.nav-item:hover {
+  background: #1a1f26;
+  color: var(--ink);
+}
+
+.nav-item.active {
+  background: rgba(252, 213, 53, 0.11);
+  color: var(--accent);
+}
+
+.nav-phase {
+  color: #8c96a3;
+  background: #1e2329;
+}
+
+.topbar-kicker,
+.eyebrow {
+  color: var(--accent);
+}
+
+.topbar-separator {
+  color: #3a424d;
+}
+
+.paper-badge {
+  background: rgba(252, 213, 53, 0.12);
+  color: var(--accent);
+}
+
+.card,
+.stat-card,
+.engine-card,
+.news-card,
+.mini-stat,
+.paper-note {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.paper-note {
+  background: linear-gradient(145deg, #151a21, #11161b);
+}
+
+.news-card {
+  background: #151a21;
+}
+
+.news-card:hover {
+  background: #1b2128;
+  border-color: #3a424d;
+}
+
+.news-card.selected {
+  background: #1b2128;
+  border-color: var(--accent);
+}
+
+.mini-stat {
+  background: var(--surface-soft);
+}
+
+.search-input,
+.select-input,
+input[type="text"],
+input[type="number"] {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink);
+}
+
+.search-input::placeholder,
+input::placeholder {
+  color: #6f7883;
+}
+
+.button {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.button:hover {
+  background: #262d36;
+}
+
+.button.secondary {
+  border-color: var(--line);
+}
+
+.button.approve {
+  background: rgba(14, 203, 129, 0.14);
+  border-color: rgba(14, 203, 129, 0.35);
+  color: var(--green);
+}
+
+th {
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+td {
+  border-bottom-color: #20262d;
+}
+
+tbody tr:hover {
+  background: #1b2128;
+}
+
+.empty-state {
+  background: #1a1f26;
+  border-color: #2b3139;
+  color: var(--muted);
+}
+
+.notice {
+  background: #1e2329;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.notice.success {
+  background: rgba(14, 203, 129, 0.12);
+  border-color: rgba(14, 203, 129, 0.35);
+  color: #a9f0d4;
+}
+
+.notice.error {
+  background: rgba(246, 70, 93, 0.12);
+  border-color: rgba(246, 70, 93, 0.35);
+  color: #ffb3bf;
+}
+
+.breadth-bar,
+.importance-track,
+.progress-track,
+.ob-ratio-bar {
+  background: #2b3139;
+}
+
+.json-block {
+  background: #0f1318;
+  border-color: #2b3139;
+  color: var(--ink-soft);
+}
+
+.warning-list li {
+  background: #1a1f26;
+  border-color: #2b3139;
+}
+
+.provider-list li {
+  border-bottom-color: #20262d;
+}
+
+.news-detail,
+.news-detail-head,
+.news-section {
+  border-color: var(--line);
+}
+
+.news-summary,
+.news-detail p,
+.news-detail li {
+  color: var(--ink-soft);
+}
+
+.news-meta,
+.news-model,
+.news-original-summary {
+  color: var(--muted);
+}
+
+.news-detail {
+  background: #151a21;
+}
+
+.futures-terminal.okx {
+  align-items: stretch;
+}
+
+.futures-terminal.okx > section {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.futures-terminal.okx .futures-orderbook-card .orderbook {
+  flex: 1;
+}
+
+.futures-terminal.okx .futures-ticket-card .footnote {
+  margin-top: auto;
+}
+
+.ticket-details {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.ticket-details strong {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.futures-orderbook-card .orderbook {
+  min-height: 0;
+}
+
+.futures-orderbook-card .ob-ratio {
+  margin-top: auto;
+}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -69,6 +71,9 @@ from nexus.storage.repositories import (
 router = APIRouter()
 
 CHART_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+_TICKS_SEED_CACHE: dict[str, tuple[float, list[tuple[datetime, float]]]] = {}
+_TICKS_SEED_LOCK = threading.Lock()
+_TICKS_SEED_TTL = 30.0
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -728,32 +733,45 @@ def get_futures_ticks(
     normalized = symbol.upper().strip()
     feed = _futures_feed(request)
     points = feed.history(normalized, limit) if feed is not None else []
-    if len(points) < 20:
-        try:
-            response = httpx.get(
-                f"{settings.providers.binance_base_url.rstrip('/')}/api/v3/klines",
-                params={
-                    "symbol": normalized.replace("/", ""),
-                    "interval": "1s",
-                    "limit": limit,
-                },
-                timeout=5.0,
-                headers={"User-Agent": "nexus-crypto-ai/0.1.0 (1s chart seed)"},
-            )
-            response.raise_for_status()
-            payload = response.json()
-            seeded = [
-                (
-                    datetime.fromtimestamp(int(row[0]) / 1000.0, tz=UTC),
-                    float(row[4]),
+    if len(points) < limit:
+        key = f"{normalized}:{limit}"
+        now = time.monotonic()
+        with _TICKS_SEED_LOCK:
+            cached = _TICKS_SEED_CACHE.get(key)
+            seeded = cached[1] if cached is not None and cached[0] > now else None
+        if seeded is None:
+            try:
+                response = httpx.get(
+                    f"{settings.providers.binance_base_url.rstrip('/')}/api/v3/klines",
+                    params={
+                        "symbol": normalized.replace("/", ""),
+                        "interval": "1s",
+                        "limit": limit,
+                    },
+                    timeout=5.0,
+                    headers={"User-Agent": "nexus-crypto-ai/0.1.0 (1s chart seed)"},
                 )
-                for row in payload
-                if isinstance(row, list) and len(row) > 4
-            ]
-            if seeded:
-                points = seeded
-        except (httpx.HTTPError, TypeError, ValueError, IndexError):
-            pass
+                response.raise_for_status()
+                payload = response.json()
+                seeded = [
+                    (
+                        datetime.fromtimestamp(int(row[0]) / 1000.0, tz=UTC),
+                        float(row[4]),
+                    )
+                    for row in payload
+                    if isinstance(row, list) and len(row) > 4
+                ]
+                with _TICKS_SEED_LOCK:
+                    _TICKS_SEED_CACHE[key] = (
+                        now + _TICKS_SEED_TTL,
+                        seeded,
+                    )
+            except (httpx.HTTPError, TypeError, ValueError, IndexError):
+                seeded = []
+        if seeded:
+            merged = {timestamp: price for timestamp, price in seeded}
+            merged.update({timestamp: price for timestamp, price in points})
+            points = sorted(merged.items())[-limit:]
     return {
         "as_of": queries.as_of(),
         "symbol": normalized,

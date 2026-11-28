@@ -27,16 +27,16 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
         <ComposedChart data={points} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="closeFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0f766e" stopOpacity={0.22} />
-              <stop offset="100%" stopColor="#0f766e" stopOpacity={0.01} />
+              <stop offset="0%" stopColor="#0ecb81" stopOpacity={0.22} />
+              <stop offset="100%" stopColor="#0ecb81" stopOpacity={0.01} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke="#edf1f5" vertical={false} />
+          <CartesianGrid stroke="#232a33" vertical={false} />
           <XAxis
             dataKey="time"
             tickFormatter={formatChartTime}
             minTickGap={48}
-            tick={{ fill: "#64748b", fontSize: 11 }}
+            tick={{ fill: "#848e9c", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
@@ -44,7 +44,7 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
             domain={["auto", "auto"]}
             tickFormatter={(value) => formatPrice(Number(value))}
             width={74}
-            tick={{ fill: "#64748b", fontSize: 11 }}
+            tick={{ fill: "#848e9c", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
           />
@@ -53,17 +53,19 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
             formatter={(value) => formatPrice(Number(value))}
             contentStyle={{
               borderRadius: 10,
-              border: "1px solid #e2e8f0",
-              boxShadow: "0 10px 30px rgba(15, 23, 42, 0.08)",
+              border: "1px solid #2b3139",
+              background: "#1e2329",
+              color: "#eaecef",
+              boxShadow: "0 10px 30px rgba(0, 0, 0, 0.35)",
               fontSize: 12,
             }}
           />
-          <Legend wrapperStyle={{ fontSize: 12, color: "#64748b" }} />
+          <Legend wrapperStyle={{ fontSize: 12, color: "#848e9c" }} />
           <Area
             type="monotone"
             dataKey="close"
             name="Close"
-            stroke="#0f766e"
+            stroke="#0ecb81"
             fill="url(#closeFill)"
             strokeWidth={2}
             dot={false}
@@ -73,7 +75,7 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
             type="monotone"
             dataKey="ema_20"
             name="EMA 20"
-            stroke="#2563eb"
+            stroke="#3b82f6"
             strokeWidth={1.2}
             dot={false}
             connectNulls
@@ -82,7 +84,7 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
             type="monotone"
             dataKey="ema_50"
             name="EMA 50"
-            stroke="#7c3aed"
+            stroke="#fcd535"
             strokeWidth={1.2}
             dot={false}
             connectNulls
@@ -91,7 +93,7 @@ export function PriceChart({ points }: { points: CandlePoint[] }) {
             type="monotone"
             dataKey="ema_200"
             name="EMA 200"
-            stroke="#d97706"
+            stroke="#a78bfa"
             strokeWidth={1.2}
             dot={false}
             connectNulls

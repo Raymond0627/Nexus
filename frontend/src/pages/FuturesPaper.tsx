@@ -499,6 +499,24 @@ export function FuturesPaper() {
                 : `Queue ${side}`}
           </button>
           {requiresStop ? <div className="ticket-warning">Stop required at 10x or higher.</div> : null}
+          <div className="ticket-details">
+            <span>Index price</span>
+            <strong>{formatPrice(quote?.index_price ?? null)}</strong>
+            <span>Next funding</span>
+            <strong>{formatTime(quote?.next_funding_time ?? null)}</strong>
+            <span>24h volume</span>
+            <strong>{formatCompact(quote?.quote_volume ?? 0)}</strong>
+            <span>Maintenance margin</span>
+            <strong>{maintenance.toFixed(2)}%</strong>
+            <span>Max leverage</span>
+            <strong>{state.max_leverage}x</strong>
+            <span>Risk / trade</span>
+            <strong>{Number(risk.data?.limits.risk_per_trade_pct ?? 0).toFixed(2)}%</strong>
+            <span>Daily stop</span>
+            <strong>{Number(risk.data?.limits.daily_loss_limit_pct ?? 0).toFixed(2)}%</strong>
+            <span>Max positions</span>
+            <strong>{state.max_positions}</strong>
+          </div>
           <p className="footnote">Paper fills use mark price + slippage.</p>
         </section>
       </div>
