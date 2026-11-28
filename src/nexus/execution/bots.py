@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
@@ -629,6 +629,13 @@ def run_bots(
     if not settings.bots.enabled:
         return {"accounts": 0, "opened": 0, "closed": 0}
     accounts = ensure_bots(settings, database)
+    if not any(account.enabled for account in accounts):
+        with database.session() as session:
+            open_positions = session.scalar(
+                select(func.count()).select_from(BotPosition).where(BotPosition.status == "open")
+            )
+        if not open_positions:
+            return {"accounts": len(accounts), "opened": 0, "closed": 0}
     opened = 0
     closed_before = 0
     with database.session() as session:
