@@ -50,6 +50,21 @@ futures:
   mark_base_url: https://fapi.binance.com
   kill_switch_file: data/STOP_TRADING
 
+bots:
+  enabled: true
+  starting_balance: 10000
+  default_leverage: 3
+  max_leverage: 30
+  risk_per_trade_pct: 0.25
+  daily_loss_limit_pct: 2.0
+  max_total_margin_pct: 50
+  max_notional_pct: 500
+  cooldown_minutes: 5
+  time_stop_minutes: 30
+  max_new_per_cycle: 3
+  entry_threshold: 0.15
+  max_spread_bps: 10
+
 providers:
   binance_base_url: https://api.binance.com
   coingecko_base_url: https://api.coingecko.com/api/v3

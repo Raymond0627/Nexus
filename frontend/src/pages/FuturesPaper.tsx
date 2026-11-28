@@ -633,12 +633,25 @@ export function FuturesPaper() {
         {activeTab === "signals" ? (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Asset</th><th>Side</th><th>TF</th><th>Score</th><th>Margin</th><th>Stop</th><th>TP</th><th>Status</th><th>Action</th></tr></thead>
+              <thead><tr><th>Asset</th><th>Side</th><th>3-class</th><th>TF</th><th>Score</th><th>Margin</th><th>Stop</th><th>TP</th><th>Status</th><th>Action</th></tr></thead>
               <tbody>
                 {(signals.data?.rows ?? []).map((row) => (
                   <tr key={row.symbol}>
                     <td><strong>{row.symbol}</strong></td>
                     <td><StatusBadge label={titleCase(row.side)} tone={toneForBias(row.side)} /></td>
+                    <td>
+                      {row.p_long != null && row.p_short != null ? (
+                        <>
+                          <StatusBadge
+                            label={titleCase(row.model_direction ?? "neutral")}
+                            tone={row.model_direction === "long" ? "green" : row.model_direction === "short" ? "red" : "gray"}
+                          />
+                          <div className="muted table-note">
+                            L {(row.p_long * 100).toFixed(0)}% · S {(row.p_short * 100).toFixed(0)}%
+                          </div>
+                        </>
+                      ) : "—"}
+                    </td>
                     <td>{row.timeframe}</td>
                     <td className="numeric">{formatScore(row.composite)}</td>
                     <td className="numeric">{money(row.margin)}</td>
@@ -656,7 +669,7 @@ export function FuturesPaper() {
                     </td>
                   </tr>
                 ))}
-                {signals.data?.rows.length === 0 ? <tr><td colSpan={9}><div className="empty-state">No futures signals yet.</div></td></tr> : null}
+                {signals.data?.rows.length === 0 ? <tr><td colSpan={10}><div className="empty-state">No futures signals yet.</div></td></tr> : null}
               </tbody>
             </table>
           </div>

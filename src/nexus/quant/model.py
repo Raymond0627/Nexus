@@ -20,6 +20,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import TimeSeriesSplit
+from sqlalchemy import select
 from xgboost import XGBClassifier
 
 from nexus.core.settings import PROJECT_ROOT, Settings
@@ -31,7 +32,12 @@ from nexus.quant.dataset import (
     dataset_version,
 )
 from nexus.storage.db import Database
-from nexus.storage.models import ModelRun, Prediction
+from nexus.storage.models import (
+    DirectionalModelRun,
+    DirectionalPrediction,
+    ModelRun,
+    Prediction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -282,6 +288,221 @@ def latest_predictions(database: Database) -> dict[str, Any]:
                     "predicted_at": row.predicted_at.isoformat()
                     if hasattr(row.predicted_at, "isoformat")
                     else str(row.predicted_at),
+                }
+                for row in rows
+            ],
+        }
+
+
+def _directional_classifier() -> XGBClassifier:
+    return XGBClassifier(
+        n_estimators=220,
+        max_depth=4,
+        learning_rate=0.06,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        min_child_weight=8,
+        reg_alpha=0.15,
+        reg_lambda=1.2,
+        objective="multi:softprob",
+        num_class=3,
+        eval_metric="mlogloss",
+        n_jobs=4,
+        random_state=RANDOM_STATE,
+        tree_method="hist",
+    )
+
+
+def train_directional(
+    settings: Settings,
+    database: Database,
+    *,
+    horizon: int = 15,
+    min_barrier: float = 0.003,
+) -> dict[str, Any]:
+    from sklearn.metrics import accuracy_score, log_loss, precision_score, recall_score
+
+    from nexus.quant.dataset import build_directional_dataset
+
+    data = build_directional_dataset(
+        settings, database, timeframe="1m", horizon=horizon, candle_limit=30_000
+    )
+    if len(data) < 20_000:
+        raise RuntimeError(f"Not enough 1m rows for directional training: {len(data)}")
+    split = int(len(data) * 0.75)
+    train, test = data.iloc[:split], data.iloc[split:]
+    if train["direction_label"].nunique() < 3 or len(test) < 1000:
+        raise RuntimeError("Directional dataset does not contain all three classes")
+    model = _directional_classifier()
+    model.fit(train[FEATURE_COLUMNS], train["direction_label"], verbose=False)
+    probabilities = model.predict_proba(test[FEATURE_COLUMNS])
+    predicted = probabilities.argmax(axis=1)
+    version = f"dir-{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
+    artifact_dir = PROJECT_ROOT / "artifacts" / "models"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    holdout = test[
+        [
+            "open_time",
+            "asset",
+            "symbol",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "atr_pct",
+            "technical_score",
+            "trend_regime",
+            "direction_label",
+        ]
+    ].copy()
+    holdout["p_short"] = probabilities[:, 0]
+    holdout["p_neutral"] = probabilities[:, 1]
+    holdout["p_long"] = probabilities[:, 2]
+    holdout_path = artifact_dir / f"{version}-holdout.parquet"
+    holdout.to_parquet(holdout_path, index=False, compression="zstd")
+    metrics = {
+        "rows": int(len(data)),
+        "train_rows": int(len(train)),
+        "test_rows": int(len(test)),
+        "accuracy": float(accuracy_score(test["direction_label"], predicted)),
+        "log_loss": float(log_loss(test["direction_label"], probabilities, labels=[0, 1, 2])),
+        "class_counts": {
+            str(key): int(value) for key, value in data["direction_label"].value_counts().items()
+        },
+        "precision": {
+            "short": float(
+                precision_score(
+                    test["direction_label"], predicted, labels=[0], average="macro", zero_division=0
+                )
+            ),
+            "neutral": float(
+                precision_score(
+                    test["direction_label"], predicted, labels=[1], average="macro", zero_division=0
+                )
+            ),
+            "long": float(
+                precision_score(
+                    test["direction_label"], predicted, labels=[2], average="macro", zero_division=0
+                )
+            ),
+        },
+        "recall": {
+            "short": float(
+                recall_score(
+                    test["direction_label"], predicted, labels=[0], average="macro", zero_division=0
+                )
+            ),
+            "neutral": float(
+                recall_score(
+                    test["direction_label"], predicted, labels=[1], average="macro", zero_division=0
+                )
+            ),
+            "long": float(
+                recall_score(
+                    test["direction_label"], predicted, labels=[2], average="macro", zero_division=0
+                )
+            ),
+        },
+        "holdout_start": test["open_time"].min().isoformat(),
+        "holdout_end": test["open_time"].max().isoformat(),
+        "holdout_path": str(holdout_path),
+        "horizon_candles": horizon,
+        "min_barrier": min_barrier,
+    }
+    artifact_path = artifact_dir / f"{version}.joblib"
+    joblib.dump(
+        {
+            "model": model,
+            "features": FEATURE_COLUMNS,
+            "version": version,
+            "horizon": horizon,
+        },
+        artifact_path,
+    )
+
+    latest = data.sort_values("open_time").groupby("asset", as_index=False).tail(1)
+    latest_probs = model.predict_proba(latest[FEATURE_COLUMNS])
+    predicted_at = datetime.now(UTC)
+    with database.session() as session:
+        session.add(
+            DirectionalModelRun(
+                model_version=version,
+                dataset_version=f"directional-1m-{horizon}c-{len(data)}",
+                horizon_candles=horizon,
+                barrier_pct=min_barrier,
+                train_rows=len(train),
+                test_rows=len(test),
+                metrics_json=json.dumps(metrics),
+                calibration_json=json.dumps([]),
+                feature_list_json=json.dumps(FEATURE_COLUMNS),
+                artifact_path=str(artifact_path),
+            )
+        )
+        for row, probs in zip(latest.itertuples(index=False), latest_probs, strict=False):
+            p_short, p_neutral, p_long = (float(value) for value in probs)
+            direction = (
+                "long"
+                if p_long >= max(p_short, p_neutral) and p_long >= 0.4
+                else "short"
+                if p_short >= max(p_neutral, p_long) and p_short >= 0.4
+                else "neutral"
+            )
+            session.add(
+                DirectionalPrediction(
+                    model_version=version,
+                    asset=row.asset,
+                    p_long=p_long,
+                    p_short=p_short,
+                    p_neutral=p_neutral,
+                    direction=direction,
+                    confidence=max(p_long, p_short, p_neutral),
+                    feature_timestamp=row.open_time,
+                    predicted_at=predicted_at,
+                )
+            )
+    logger.info(
+        "Directional model %s trained: acc %.3f, logloss %.3f",
+        version,
+        metrics["accuracy"],
+        metrics["log_loss"],
+    )
+    return {"model_version": version, "artifact_path": str(artifact_path), **metrics}
+
+
+def latest_directional_predictions(database: Database) -> dict[str, Any]:
+    with database.session() as session:
+        run = session.scalars(
+            select(DirectionalModelRun).order_by(DirectionalModelRun.created_at.desc()).limit(1)
+        ).first()
+        if run is None:
+            return {"model": None, "rows": []}
+        rows = session.scalars(
+            select(DirectionalPrediction)
+            .where(DirectionalPrediction.model_version == run.model_version)
+            .order_by(DirectionalPrediction.p_long.desc())
+        ).all()
+        return {
+            "model": {
+                "version": run.model_version,
+                "dataset_version": run.dataset_version,
+                "horizon_candles": run.horizon_candles,
+                "barrier_pct": run.barrier_pct,
+                "train_rows": run.train_rows,
+                "test_rows": run.test_rows,
+                "metrics": json.loads(run.metrics_json) if run.metrics_json else {},
+                "created_at": run.created_at.isoformat(),
+            },
+            "rows": [
+                {
+                    "asset": row.asset,
+                    "p_long": row.p_long,
+                    "p_short": row.p_short,
+                    "p_neutral": row.p_neutral,
+                    "direction": row.direction,
+                    "confidence": row.confidence,
+                    "feature_timestamp": row.feature_timestamp.isoformat(),
+                    "predicted_at": row.predicted_at.isoformat(),
                 }
                 for row in rows
             ],

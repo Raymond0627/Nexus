@@ -12,6 +12,7 @@ const Predictions = lazy(pageLoaders.predictions);
 const Newsroom = lazy(pageLoaders.newsroom);
 const PaperTrading = lazy(pageLoaders.paper);
 const FuturesPaper = lazy(pageLoaders.futures);
+const BotLab = lazy(pageLoaders.botLab);
 const Portfolio = lazy(pageLoaders.portfolio);
 const Backtesting = lazy(pageLoaders.backtesting);
 const ModelLab = lazy(pageLoaders.modelLab);
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="/health" element={<SystemHealth />} />
           <Route path="/paper" element={<PaperTrading />} />
           <Route path="/futures" element={<FuturesPaper />} />
+          <Route path="/bots" element={<BotLab />} />
           <Route path="/portfolio" element={<Portfolio />} />
           <Route path="/backtesting" element={<Backtesting />} />
           <Route path="/research" element={<Research />} />

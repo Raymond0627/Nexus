@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
@@ -16,6 +17,7 @@ from nexus.intelligence.signals import (
     _news_scores,
     _prediction_map,
 )
+from nexus.storage.models import DirectionalModelRun, DirectionalPrediction
 
 WEIGHTS = {
     "technical": 0.55,
@@ -23,6 +25,29 @@ WEIGHTS = {
     "news": 0.15,
     "derivatives": 0.10,
 }
+
+
+def _directional_map(session: Session) -> dict[str, dict[str, Any]]:
+    run = session.scalars(
+        select(DirectionalModelRun).order_by(DirectionalModelRun.created_at.desc()).limit(1)
+    ).first()
+    if run is None:
+        return {}
+    rows = session.scalars(
+        select(DirectionalPrediction).where(
+            DirectionalPrediction.model_version == run.model_version
+        )
+    ).all()
+    return {
+        row.asset.upper(): {
+            "p_long": row.p_long,
+            "p_short": row.p_short,
+            "p_neutral": row.p_neutral,
+            "direction": row.direction,
+            "confidence": row.confidence,
+        }
+        for row in rows
+    }
 
 
 def _clamp(value: float, low: float = -1.0, high: float = 1.0) -> float:
@@ -50,6 +75,7 @@ def futures_signals(
         if quote_symbols:
             rows = [row for row in rows if row["symbol"] in quote_symbols]
     macro = queries.macro_summary(session)
+    directional = _directional_map(session)
     predictions = _prediction_map(session)
     news = _news_scores(session)
     derivatives = queries.latest_derivatives(session)
@@ -75,10 +101,23 @@ def futures_signals(
             else None
         )
         prediction = predictions.get(asset)
-        probability = float(prediction.probability) if prediction else None
-        prediction_component = (
-            _clamp((probability - 0.5) * 4.0) if probability is not None else None
-        )
+        directional_row = directional.get(asset)
+        if directional_row is not None:
+            p_long = float(directional_row["p_long"])
+            p_short = float(directional_row["p_short"])
+            p_neutral = float(directional_row["p_neutral"])
+            model_direction = str(directional_row["direction"])
+            probability = p_long
+            prediction_component = _clamp((p_long - p_short) * 2.0)
+        else:
+            probability = float(prediction.probability) if prediction else None
+            p_long = probability
+            p_short = None
+            p_neutral = None
+            model_direction = None
+            prediction_component = (
+                _clamp((probability - 0.5) * 4.0) if probability is not None else None
+            )
         news_component = news.get(asset)
         metric = derivatives.get(row["symbol"])
         derivatives_component = _derivatives_score(metric) if metric is not None else None
@@ -143,7 +182,9 @@ def futures_signals(
         reasons = []
         if technical is not None:
             reasons.append(f"Technical {technical:+.2f}")
-        if probability is not None:
+        if p_long is not None and p_short is not None:
+            reasons.append(f"P(long) {p_long:.1%} · P(short) {p_short:.1%} · {model_direction}")
+        elif probability is not None:
             reasons.append(f"Model P(long) {probability:.1%}")
         if news_component is not None:
             reasons.append(f"News {news_component:+.2f}")
@@ -164,6 +205,10 @@ def futures_signals(
                 "prediction_probability": round(probability, 4)
                 if probability is not None
                 else None,
+                "p_long": round(p_long, 4) if p_long is not None else None,
+                "p_short": round(p_short, 4) if p_short is not None else None,
+                "p_neutral": round(p_neutral, 4) if p_neutral is not None else None,
+                "model_direction": model_direction,
                 "news_score": round(news_component, 4) if news_component is not None else None,
                 "derivatives_score": round(derivatives_component, 4)
                 if derivatives_component is not None

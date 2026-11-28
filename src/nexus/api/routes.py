@@ -16,8 +16,12 @@ from nexus.ai.news_actions import NewsAIError, analyze_event, translate_event
 from nexus.api import queries
 from nexus.api.schemas import (
     AssetDetailResponse,
+    BotsResponse,
+    BotSummary,
+    BotToggleResponse,
     CandlesResponse,
     DerivativesResponse,
+    DirectionalResponse,
     EventRow,
     FuturesAccountResponse,
     FuturesActionResponse,
@@ -51,13 +55,15 @@ from nexus.api.schemas import (
 )
 from nexus.core.observation import observation_status
 from nexus.core.settings import Settings, get_secrets
+from nexus.execution import bots as bot_engine
 from nexus.execution import futures_paper
 from nexus.execution import paper as paper_engine
+from nexus.execution.bot_backtest import latest_bot_backtest
 from nexus.execution.futures_paper import FuturesPaperError
 from nexus.execution.paper import PaperError
 from nexus.intelligence import futures_signals as futures_signal_engine
 from nexus.intelligence import signals as signal_engine
-from nexus.quant.model import latest_predictions
+from nexus.quant.model import latest_directional_predictions, latest_predictions
 from nexus.reporting.daily import render_daily_report
 from nexus.storage.models import NewsEvent, NewsEventAsset
 from nexus.storage.repositories import (
@@ -974,4 +980,91 @@ def check_futures_stops(
         "ok": True,
         "message": f"{closed} futures position(s) closed by stop/TP/liquidation",
         "account": _futures_account(request, session),
+    }
+
+
+@router.get("/intelligence/directional", response_model=DirectionalResponse)
+def get_directional_predictions(request: Request) -> dict:
+    result = latest_directional_predictions(request.app.state.database)
+    return {
+        "as_of": queries.as_of(),
+        "model": result["model"],
+        "count": len(result["rows"]),
+        "rows": result["rows"],
+    }
+
+
+@router.get("/bots", response_model=BotsResponse)
+def get_bots(
+    request: Request,
+) -> dict:
+    bots = bot_engine.bot_summaries(
+        get_settings_from_app(request),
+        request.app.state.database,
+        _futures_feed(request),
+    )
+    return {"as_of": queries.as_of(), "count": len(bots), "bots": bots}
+
+
+@router.get("/bots/backtest")
+def get_bot_backtest(request: Request) -> dict:
+    result = latest_bot_backtest(get_settings_from_app(request))
+    if result is None:
+        return {"available": False}
+    return {"available": True, **result}
+
+
+@router.get("/bots/{key}", response_model=BotSummary)
+def get_bot_detail(
+    key: str,
+    request: Request,
+) -> dict:
+    bot = bot_engine.bot_detail(
+        get_settings_from_app(request),
+        request.app.state.database,
+        _futures_feed(request),
+        key,
+    )
+    if bot is None:
+        raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
+    return bot
+
+
+@router.post("/bots/{key}/start", response_model=BotToggleResponse)
+def start_bot(
+    key: str,
+    request: Request,
+) -> dict:
+    bot = bot_engine.set_bot_enabled(
+        get_settings_from_app(request),
+        request.app.state.database,
+        key,
+        True,
+    )
+    if bot is None:
+        raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
+    return {
+        "ok": True,
+        "message": f"{bot['name']} started in paper mode",
+        "bot": bot,
+    }
+
+
+@router.post("/bots/{key}/stop", response_model=BotToggleResponse)
+def stop_bot(
+    key: str,
+    request: Request,
+) -> dict:
+    bot = bot_engine.set_bot_enabled(
+        get_settings_from_app(request),
+        request.app.state.database,
+        key,
+        False,
+    )
+    if bot is None:
+        raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
+    return {
+        "ok": True,
+        "message": f"{bot['name']} stopped; existing positions remain protected",
+        "bot": bot,
     }

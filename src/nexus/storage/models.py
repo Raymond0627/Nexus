@@ -453,3 +453,131 @@ class FuturesPortfolioSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class DirectionalModelRun(Base):
+    __tablename__ = "directional_model_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    dataset_version: Mapped[str] = mapped_column(String(64), default="")
+    horizon_candles: Mapped[int] = mapped_column(Integer, default=15)
+    barrier_pct: Mapped[float] = mapped_column(Float, default=0.003)
+    train_rows: Mapped[int] = mapped_column(Integer, default=0)
+    test_rows: Mapped[int] = mapped_column(Integer, default=0)
+    metrics_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    calibration_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    feature_list_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    artifact_path: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class DirectionalPrediction(Base):
+    __tablename__ = "directional_predictions"
+    __table_args__ = (
+        Index("ix_directional_asset_time", "asset", "predicted_at"),
+        Index("ix_directional_model", "model_version"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(64), index=True)
+    asset: Mapped[str] = mapped_column(String(16), index=True)
+    p_long: Mapped[float] = mapped_column(Float)
+    p_short: Mapped[float] = mapped_column(Float)
+    p_neutral: Mapped[float] = mapped_column(Float)
+    direction: Mapped[str] = mapped_column(String(8), default="neutral")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    feature_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    predicted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class BotAccount(Base):
+    __tablename__ = "bot_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(24), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    strategy: Mapped[str] = mapped_column(String(32))
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    starting_balance: Mapped[float] = mapped_column(Float, default=10_000.0)
+    cash: Mapped[float] = mapped_column(Float, default=10_000.0)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    fees_paid: Mapped[float] = mapped_column(Float, default=0.0)
+    funding_paid: Mapped[float] = mapped_column(Float, default=0.0)
+    day_date: Mapped[str] = mapped_column(String(10), default="")
+    day_start_equity: Mapped[float] = mapped_column(Float, default=0.0)
+    last_entry_minute: Mapped[str] = mapped_column(String(12), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class BotPosition(Base):
+    __tablename__ = "bot_positions"
+    __table_args__ = (Index("ix_bot_positions_account_status", "account_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), index=True)
+    side: Mapped[str] = mapped_column(String(8), default="long")
+    quantity: Mapped[float] = mapped_column(Float)
+    entry_price: Mapped[float] = mapped_column(Float)
+    entry_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    notional: Mapped[float] = mapped_column(Float)
+    margin: Mapped[float] = mapped_column(Float)
+    leverage: Mapped[float] = mapped_column(Float, default=3.0)
+    stop_price: Mapped[float] = mapped_column(Float)
+    take_profit_price: Mapped[float] = mapped_column(Float)
+    liquidation_price: Mapped[float] = mapped_column(Float)
+    time_stop_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)
+    exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_funding_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    fees_paid: Mapped[float] = mapped_column(Float, default=0.0)
+    funding_paid: Mapped[float] = mapped_column(Float, default=0.0)
+    entry_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+
+
+class BotSnapshot(Base):
+    __tablename__ = "bot_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    cash: Mapped[float] = mapped_column(Float, default=0.0)
+    equity: Mapped[float] = mapped_column(Float, default=0.0)
+    margin_used: Mapped[float] = mapped_column(Float, default=0.0)
+    realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    unrealized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
+    open_positions: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class BotDecision(Base):
+    __tablename__ = "bot_decisions"
+    __table_args__ = (Index("ix_bot_decisions_account_time", "account_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(Integer, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), default="")
+    action: Mapped[str] = mapped_column(String(24), default="skip")
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )

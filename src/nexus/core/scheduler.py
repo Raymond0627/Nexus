@@ -15,6 +15,7 @@ from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.adapters.exchanges.binance import BinancePublicClient
 from nexus.ai.router import NewsAIAnalyzer
 from nexus.core.settings import Settings
+from nexus.execution import bots as bot_engine
 from nexus.execution import futures_paper
 from nexus.execution.paper import check_stops, record_portfolio_snapshot
 from nexus.ingestion.candles import refresh_recent_candles
@@ -147,6 +148,17 @@ class MarketScheduler:
                 id="refresh_futures_candles",
                 replace_existing=True,
                 next_run_time=datetime.now(UTC) + timedelta(seconds=12),
+                max_instances=1,
+                coalesce=True,
+            )
+        if self.settings.bots.enabled:
+            self.scheduler.add_job(
+                self.run_bot_traders,
+                trigger="interval",
+                seconds=5,
+                id="run_bot_traders",
+                replace_existing=True,
+                next_run_time=datetime.now(UTC) + timedelta(seconds=7),
                 max_instances=1,
                 coalesce=True,
             )
@@ -334,4 +346,10 @@ class MarketScheduler:
             symbols=symbols,
         )
         logger.info("Futures candle refresh: %s", stats)
+        return stats
+
+    def run_bot_traders(self) -> dict[str, int]:
+        stats = bot_engine.run_bots(self.settings, self.database, self.futures_marks)
+        if stats["opened"] or stats["closed"]:
+            logger.info("Bot runner: %s", stats)
         return stats

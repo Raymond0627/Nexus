@@ -160,3 +160,84 @@ def build_dataset(
 def dataset_version(data: pd.DataFrame, horizon: int) -> str:
     stamp = datetime.now(UTC).strftime("%Y%m%d")
     return f"technical-{horizon}c-{stamp}-{len(data)}"
+
+
+def directional_labels(
+    frame: pd.DataFrame,
+    *,
+    horizon: int = 15,
+    min_barrier: float = 0.003,
+    atr_multiple: float = 1.5,
+) -> pd.DataFrame:
+    """Symmetric 3-class barriers: 0 short, 1 neutral, 2 long."""
+    close = frame["close"].to_numpy(dtype="float64")
+    high = frame["high"].to_numpy(dtype="float64")
+    low = frame["low"].to_numpy(dtype="float64")
+    atr_pct = (
+        frame["atr_pct"].ffill().fillna(0.01).to_numpy(dtype="float64")
+        if "atr_pct" in frame
+        else np.full(len(frame), 0.01)
+    )
+    barrier = np.maximum(min_barrier, atr_multiple * atr_pct)
+    labels = np.full(len(frame), np.nan, dtype="float64")
+    forward = np.full(len(frame), np.nan, dtype="float64")
+
+    for index in range(max(0, len(frame) - horizon)):
+        upper = close[index] * (1.0 + barrier[index])
+        lower = close[index] * (1.0 - barrier[index])
+        outcome = 1.0
+        for step in range(index + 1, min(index + horizon + 1, len(frame))):
+            hit_long = high[step] >= upper
+            hit_short = low[step] <= lower
+            if hit_long and hit_short:
+                outcome = 1.0
+                break
+            if hit_long:
+                outcome = 2.0
+                break
+            if hit_short:
+                outcome = 0.0
+                break
+        labels[index] = outcome
+        forward[index] = close[min(index + horizon, len(frame) - 1)] / close[index] - 1.0
+
+    result = frame.copy()
+    result["direction_label"] = labels
+    result["forward_return"] = forward
+    return result
+
+
+def build_directional_dataset(
+    settings: Settings,
+    database: Database,
+    *,
+    timeframe: str = "1m",
+    horizon: int = 15,
+    candle_limit: int = 20_000,
+) -> pd.DataFrame:
+    frames: list[pd.DataFrame] = []
+    with database.session() as session:
+        assets = get_assets(session)
+        for asset in assets:
+            candles = load_candles(session, asset.symbol, timeframe, limit=candle_limit)
+            if len(candles) < 300:
+                continue
+            features = _prepare_features(candles)
+            features = directional_labels(features, horizon=horizon)
+            features["asset"] = asset.base.upper()
+            features["symbol"] = asset.symbol
+            frames.append(features)
+    if not frames:
+        raise RuntimeError("No 1m candle history available for directional training")
+    data = pd.concat(frames, ignore_index=True)
+    data = data.dropna(subset=[*FEATURE_COLUMNS, "direction_label"])
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=FEATURE_COLUMNS)
+    data = data.sort_values("open_time").reset_index(drop=True)
+    data["direction_label"] = data["direction_label"].astype("int8")
+    logger.info(
+        "Directional dataset: %d rows, %d assets, class counts %s",
+        len(data),
+        data["asset"].nunique(),
+        data["direction_label"].value_counts().to_dict(),
+    )
+    return data

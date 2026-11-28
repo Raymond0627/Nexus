@@ -1,0 +1,864 @@
+"""Autonomous paper-futures bot traders using the combined intelligence stack."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from nexus.adapters.derivatives.marks import FuturesMarkFeed
+from nexus.api import queries
+from nexus.core.settings import Settings
+from nexus.execution.futures_paper import _liquidation_price
+from nexus.execution.strategies import STRATEGIES, evaluate_strategy
+from nexus.intelligence.signals import _derivatives_score, _news_scores
+from nexus.quant.model import latest_directional_predictions
+from nexus.storage.db import Database
+from nexus.storage.models import (
+    BotAccount,
+    BotDecision,
+    BotPosition,
+    BotSnapshot,
+    DirectionalModelRun,
+    NewsEvent,
+    NewsEventAsset,
+    OnchainMetric,
+)
+
+logger = logging.getLogger(__name__)
+
+BOT_DEFS = [
+    ("momentum", "Momentum Rules", "rule_momentum"),
+    ("sentiment", "Event & Sentiment", "event_sentiment"),
+    ("ensemble", "Ensemble ML", "ensemble_ml"),
+]
+
+_ORDERBOOK_CACHE: dict[str, tuple[float, float | None]] = {}
+
+
+def _orderbook_imbalance(settings: Settings, symbol: str) -> float | None:
+    """Live bid/ask depth imbalance; a live-only execution overlay."""
+    now = time.monotonic()
+    cached = _ORDERBOOK_CACHE.get(symbol)
+    if cached is not None and cached[0] > now:
+        return cached[1]
+    imbalance: float | None = None
+    try:
+        response = httpx.get(
+            f"{settings.futures.mark_base_url.rstrip('/')}/fapi/v1/depth",
+            params={"symbol": symbol.replace("/", ""), "limit": 20},
+            headers={"User-Agent": "nexus-crypto-ai/0.1.0 (paper bots)"},
+            timeout=2.5,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        bids = sum(float(row[1]) for row in payload.get("bids", [])[:20])
+        asks = sum(float(row[1]) for row in payload.get("asks", [])[:20])
+        if bids + asks > 0:
+            imbalance = (bids - asks) / (bids + asks)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        imbalance = None
+    _ORDERBOOK_CACHE[symbol] = (now + 15.0, imbalance)
+    return imbalance
+
+
+def ensure_bots(settings: Settings, database: Database) -> list[BotAccount]:
+    with database.session() as session:
+        existing = {account.key: account for account in session.scalars(select(BotAccount)).all()}
+        latest_model = session.scalar(
+            select(DirectionalModelRun.model_version)
+            .order_by(DirectionalModelRun.created_at.desc())
+            .limit(1)
+        )
+        for key, name, strategy in BOT_DEFS:
+            if key in existing:
+                if key == "ensemble" and latest_model:
+                    existing[key].model_version = latest_model
+                continue
+            session.add(
+                BotAccount(
+                    key=key,
+                    name=name,
+                    strategy=strategy,
+                    model_version=latest_model if key == "ensemble" else None,
+                    starting_balance=settings.bots.starting_balance,
+                    cash=settings.bots.starting_balance,
+                    enabled=False,
+                )
+            )
+        session.flush()
+        return list(session.scalars(select(BotAccount).order_by(BotAccount.id)).all())
+
+
+def _ai_news_scores(session: Session) -> dict[str, float]:
+    since = datetime.now(UTC) - timedelta(days=3)
+    rows = session.execute(
+        select(NewsEvent, NewsEventAsset)
+        .join(NewsEventAsset, NewsEventAsset.event_id == NewsEvent.event_id)
+        .where(NewsEvent.published_at >= since, NewsEvent.analysis_status == "ai")
+    ).all()
+    totals: dict[str, float] = {}
+    weights: dict[str, float] = {}
+    for event, link in rows:
+        try:
+            analysis = json.loads(event.analysis_json or "{}")
+        except (TypeError, ValueError):
+            continue
+        direction = str(analysis.get("direction", "")).lower()
+        sign = {"bullish": 1.0, "bearish": -1.0}.get(direction, 0.0)
+        if sign == 0:
+            continue
+        confidence = max(0.0, min(1.0, float(analysis.get("confidence", 0.0))))
+        weight = max(0.0, event.credibility) * confidence * max(0.0, link.relevance)
+        if weight <= 0:
+            continue
+        asset = link.asset.upper()
+        totals[asset] = totals.get(asset, 0.0) + sign * weight
+        weights[asset] = weights.get(asset, 0.0) + weight
+    return {asset: totals[asset] / weights[asset] for asset in totals if weights.get(asset)}
+
+
+def _macro_score(regime: str) -> float:
+    return {"risk-on": 0.6, "risk-off": -0.6, "mixed": 0.0}.get(regime, 0.0)
+
+
+def _onchain_scores(session: Session) -> dict[str, float]:
+    """Mild BTC/ETH activity score; other assets stay neutral until coverage exists."""
+    since = datetime.now(UTC) - timedelta(days=10)
+    rows = (
+        session.execute(
+            select(OnchainMetric).where(
+                OnchainMetric.asset.in_(["BTC", "ETH"]),
+                OnchainMetric.observed_at >= since,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[tuple[str, str], list[OnchainMetric]] = {}
+    for row in rows:
+        grouped.setdefault((row.asset.upper(), row.metric), []).append(row)
+    changes: dict[str, list[float]] = {}
+    for (asset, _metric), items in grouped.items():
+        items.sort(key=lambda item: item.observed_at)
+        latest = items[-1]
+        target = latest.observed_at - timedelta(days=7)
+        prior = min(items, key=lambda item: abs((item.observed_at - target).total_seconds()))
+        if prior.value <= 0 or prior is latest:
+            continue
+        change = latest.value / prior.value - 1.0
+        changes.setdefault(asset, []).append(max(-0.5, min(0.5, change)))
+    return {
+        asset: max(-1.0, min(1.0, sum(values) / len(values) * 4.0))
+        for asset, values in changes.items()
+        if values
+    }
+
+
+def intelligence_snapshot(
+    session: Session,
+    settings: Settings,
+    database: Database,
+) -> dict[str, Any]:
+    rows = queries.futures_market_rows(session, settings)
+    macro = queries.macro_summary(session)
+    news = _news_scores(session)
+    ai_news = _ai_news_scores(session)
+    onchain = _onchain_scores(session)
+    derivatives = queries.latest_derivatives(session)
+    directional = latest_directional_predictions(database)["rows"]
+    directional_map = {row["asset"]: row for row in directional}
+    bull = sum(1 for row in rows if row.get("trend_regime") == "bull")
+    bear = sum(1 for row in rows if row.get("trend_regime") == "bear")
+    breadth = (bull - bear) / max(1, len(rows))
+    return {
+        "rows": rows,
+        "macro": macro,
+        "macro_score": _macro_score(macro["regime"]),
+        "news": news,
+        "ai_news": ai_news,
+        "onchain": onchain,
+        "derivatives": derivatives,
+        "directional": directional_map,
+        "breadth": breadth,
+    }
+
+
+def _market_prices(
+    session: Session,
+    settings: Settings,
+    feed: FuturesMarkFeed | None,
+    symbols: set[str],
+) -> dict[str, float]:
+    quotes = feed.quotes() if feed is not None else {}
+    spot = queries.latest_snapshots(session)
+    prices: dict[str, float] = {}
+    for symbol in symbols:
+        quote = quotes.get(symbol)
+        if quote is not None and quote.mark_price > 0:
+            prices[symbol] = quote.mark_price
+            continue
+        snapshot = spot.get(symbol)
+        if snapshot is not None and snapshot.last_price > 0:
+            prices[symbol] = float(snapshot.last_price)
+    return prices
+
+
+def _positions(session: Session, account_id: int) -> list[BotPosition]:
+    return list(
+        session.scalars(
+            select(BotPosition)
+            .where(BotPosition.account_id == account_id, BotPosition.status == "open")
+            .order_by(BotPosition.entry_time.desc())
+        ).all()
+    )
+
+
+def _account_state(
+    session: Session,
+    settings: Settings,
+    feed: FuturesMarkFeed | None,
+    account: BotAccount,
+) -> dict[str, Any]:
+    positions = _positions(session, account.id)
+    prices = _market_prices(session, settings, feed, {p.symbol for p in positions})
+    unrealized = 0.0
+    margin_used = 0.0
+    for position in positions:
+        price = prices.get(position.symbol, position.entry_price)
+        direction = 1.0 if position.side == "long" else -1.0
+        unrealized += (price - position.entry_price) * position.quantity * direction
+        margin_used += position.margin
+    equity = account.cash + unrealized
+    today = datetime.now(UTC).date().isoformat()
+    if account.day_date != today or account.day_start_equity <= 0:
+        account.day_date = today
+        account.day_start_equity = equity
+    return {
+        "cash": account.cash,
+        "equity": equity,
+        "available_margin": account.cash - margin_used,
+        "margin_used": margin_used,
+        "unrealized_pnl": unrealized,
+        "realized_pnl": account.realized_pnl,
+        "fees_paid": account.fees_paid,
+        "funding_paid": account.funding_paid,
+        "open_positions": len(positions),
+        "prices": prices,
+        "positions": positions,
+    }
+
+
+def _risk_ok(
+    settings: Settings,
+    account: BotAccount,
+    state: dict[str, Any],
+    notional: float,
+    margin: float,
+) -> tuple[bool, str]:
+    if settings.resolve_path(settings.futures.kill_switch_file).exists():
+        return False, "Kill switch active"
+    equity = float(state["equity"])
+    if equity <= 0:
+        return False, "Account equity exhausted"
+    if margin > float(state["available_margin"]):
+        return False, "Insufficient available margin"
+    if float(state["margin_used"]) + margin > equity * settings.bots.max_total_margin_pct / 100:
+        return False, "Margin cap reached"
+    current_notional = sum(p.notional for p in state["positions"])
+    if current_notional + notional > equity * settings.bots.max_notional_pct / 100:
+        return False, "Notional cap reached"
+    if account.day_start_equity > 0:
+        loss = (account.day_start_equity - equity) / account.day_start_equity
+        if loss >= settings.bots.daily_loss_limit_pct / 100:
+            return False, "Daily loss limit reached"
+    return True, ""
+
+
+def _signal_for(
+    key: str,
+    row: dict[str, Any],
+    snapshot: dict[str, Any],
+    settings: Settings,
+) -> dict[str, Any] | None:
+    asset = str(row["base"]).upper()
+    technical = float(row["technical_score"]) if row.get("technical_score") is not None else None
+    if technical is None:
+        return None
+    derivatives = snapshot["derivatives"].get(row["symbol"])
+    derivative = _derivatives_score(derivatives) if derivatives is not None else 0.0
+    news = snapshot["news"].get(asset, 0.0)
+    ai_news = snapshot["ai_news"].get(asset, 0.0)
+    onchain = snapshot["onchain"].get(asset, 0.0)
+    macro = snapshot["macro_score"]
+    breadth = snapshot["breadth"]
+    directional = snapshot["directional"].get(asset)
+    p_long = float(directional["p_long"]) if directional else 0.0
+    p_short = float(directional["p_short"]) if directional else 0.0
+    evaluated = evaluate_strategy(
+        key,
+        technical=technical,
+        derivative=derivative,
+        news=news,
+        ai_news=ai_news,
+        macro=macro,
+        breadth=breadth,
+        p_long=p_long,
+        p_short=p_short,
+        trend_regime=str(row.get("trend_regime", "unknown")),
+    )
+    if evaluated is None:
+        return None
+    side = evaluated["side"]
+    score = evaluated["score"]
+    if onchain < -0.5 and side == "long":
+        return None
+    if onchain > 0.5 and side == "short":
+        return None
+    spread = row.get("spread_bps")
+    if spread is not None and float(spread) > settings.bots.max_spread_bps:
+        return None
+    atr_pct = row.get("atr_pct") or 0.01
+    params = STRATEGIES[key]
+    stop_distance = max(
+        params.min_stop_pct,
+        min(params.max_stop_pct, float(atr_pct) * params.stop_atr_multiple),
+    )
+    return {
+        "symbol": row["symbol"],
+        "asset": asset,
+        "side": side,
+        "score": score,
+        "confidence": abs(score),
+        "price": row.get("price"),
+        "technical": technical,
+        "news": news,
+        "ai_news": ai_news,
+        "onchain": onchain,
+        "derivative": derivative,
+        "macro": macro,
+        "breadth": breadth,
+        "directional": directional,
+        "stop_distance": stop_distance,
+        "reasons": [
+            f"technical {technical:+.2f}",
+            f"news {news:+.2f}",
+            f"AI news {ai_news:+.2f}",
+            f"on-chain {onchain:+.2f}",
+            f"derivatives {derivative:+.2f}",
+            f"macro {macro:+.2f}",
+        ],
+    }
+
+
+def strategy_signals(
+    key: str,
+    snapshot: dict[str, Any],
+    settings: Settings,
+) -> list[dict[str, Any]]:
+    signals = []
+    for row in snapshot["rows"]:
+        signal = _signal_for(key, row, snapshot, settings)
+        if signal is not None:
+            signals.append(signal)
+    signals.sort(key=lambda item: item["confidence"], reverse=True)
+    return signals
+
+
+def _open_position(
+    session: Session,
+    settings: Settings,
+    feed: FuturesMarkFeed | None,
+    account: BotAccount,
+    signal: dict[str, Any],
+) -> BotPosition | None:
+    state = _account_state(session, settings, feed, account)
+    price = signal.get("price")
+    quote = feed.quote(signal["symbol"]) if feed is not None else None
+    if quote is not None and quote.mark_price > 0:
+        price = quote.mark_price
+    if price is None or price <= 0:
+        return None
+    imbalance = _orderbook_imbalance(settings, signal["symbol"])
+    if imbalance is not None:
+        if signal["side"] == "long" and imbalance < -0.35:
+            return None
+        if signal["side"] == "short" and imbalance > 0.35:
+            return None
+    signal["orderbook_imbalance"] = imbalance
+    equity = float(state["equity"])
+    risk_budget = equity * settings.bots.risk_per_trade_pct / 100
+    notional = min(
+        risk_budget / signal["stop_distance"],
+        equity * 1.5,
+    )
+    leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
+    margin = notional / leverage
+    margin = min(margin, equity * 0.2)
+    if margin < 10:
+        return None
+    ok, reason = _risk_ok(settings, account, state, notional, margin)
+    if not ok:
+        return None
+    slippage = price * settings.futures.slippage_bps / 10_000.0
+    fill = price + slippage if signal["side"] == "long" else price - slippage
+    quantity = margin * leverage / fill
+    notional = quantity * fill
+    fee = notional * settings.futures.taker_fee_pct / 100
+    account.cash -= fee
+    account.realized_pnl -= fee
+    account.fees_paid += fee
+    stop = (
+        fill * (1 - signal["stop_distance"])
+        if signal["side"] == "long"
+        else fill * (1 + signal["stop_distance"])
+    )
+    strategy = STRATEGIES.get(account.strategy)
+    tp_multiple = strategy.tp_multiple if strategy else 1.5
+    time_stop_minutes = strategy.time_stop_minutes if strategy else settings.bots.time_stop_minutes
+    take_profit = (
+        fill * (1 + signal["stop_distance"] * tp_multiple)
+        if signal["side"] == "long"
+        else fill * (1 - signal["stop_distance"] * tp_multiple)
+    )
+    liquidation = _liquidation_price(
+        signal["side"], fill, leverage, settings.futures.maintenance_margin_pct
+    )
+    position = BotPosition(
+        account_id=account.id,
+        symbol=signal["symbol"],
+        side=signal["side"],
+        quantity=quantity,
+        entry_price=fill,
+        notional=notional,
+        margin=margin,
+        leverage=leverage,
+        stop_price=stop,
+        take_profit_price=take_profit,
+        liquidation_price=liquidation,
+        time_stop_at=datetime.now(UTC) + timedelta(minutes=time_stop_minutes),
+        status="open",
+        fees_paid=fee,
+        entry_confidence=signal["confidence"],
+        reason="; ".join(signal["reasons"]),
+    )
+    session.add(position)
+    session.flush()
+    session.add(
+        BotDecision(
+            account_id=account.id,
+            symbol=signal["symbol"],
+            action=f"open_{signal['side']}",
+            confidence=signal["confidence"],
+            reason="; ".join(signal["reasons"]),
+            sources_json=json.dumps(
+                {
+                    "technical": signal["technical"],
+                    "news": signal["news"],
+                    "ai_news": signal["ai_news"],
+                    "derivatives": signal["derivative"],
+                    "macro": signal["macro"],
+                    "breadth": signal["breadth"],
+                    "directional": signal["directional"],
+                    "onchain": signal.get("onchain"),
+                    "orderbook_imbalance": signal.get("orderbook_imbalance"),
+                }
+            ),
+        )
+    )
+    return position
+
+
+def _close_position(
+    session: Session,
+    settings: Settings,
+    feed: FuturesMarkFeed | None,
+    position: BotPosition,
+    *,
+    reason: str,
+) -> None:
+    account = session.get(BotAccount, position.account_id)
+    if account is None or position.status != "open":
+        return
+    state = _account_state(session, settings, feed, account)
+    price = state["prices"].get(position.symbol, position.entry_price)
+    slippage = price * settings.futures.slippage_bps / 10_000.0
+    exit_price = price - slippage if position.side == "long" else price + slippage
+    direction = 1.0 if position.side == "long" else -1.0
+    gross = (exit_price - position.entry_price) * position.quantity * direction
+    exit_fee = position.quantity * exit_price * settings.futures.taker_fee_pct / 100
+    net = gross - exit_fee
+    if reason == "liquidation":
+        net = max(net, -position.margin)
+    account.cash += net
+    account.realized_pnl += net
+    account.fees_paid += exit_fee
+    position.status = "closed"
+    position.exit_price = exit_price
+    position.exit_time = datetime.now(UTC)
+    position.fees_paid += exit_fee
+    position.realized_pnl = gross - position.fees_paid - position.funding_paid
+    session.add(
+        BotDecision(
+            account_id=account.id,
+            symbol=position.symbol,
+            action=f"close_{reason}",
+            confidence=1.0,
+            reason=f"{reason} net {net:+.2f}",
+        )
+    )
+
+
+def _funding_boundaries(start: datetime, end: datetime) -> list[datetime]:
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    if start >= end:
+        return []
+    boundary = start.replace(minute=0, second=0, microsecond=0)
+    if boundary <= start:
+        boundary += timedelta(hours=1)
+    while boundary.hour % 8 != 0:
+        boundary += timedelta(hours=1)
+    boundaries: list[datetime] = []
+    while boundary <= end:
+        boundaries.append(boundary)
+        boundary += timedelta(hours=8)
+    return boundaries
+
+
+def _apply_funding(
+    account: BotAccount,
+    position: BotPosition,
+    quote: Any,
+    now: datetime,
+) -> None:
+    rate = float(getattr(quote, "funding_rate", 0.0) or 0.0)
+    if rate == 0.0:
+        return
+    start = position.last_funding_at or position.entry_time
+    boundaries = _funding_boundaries(start, now)
+    if not boundaries:
+        return
+    payment = position.notional * rate * len(boundaries)
+    if position.side == "short":
+        payment = -payment
+    account.cash -= payment
+    account.realized_pnl -= payment
+    account.funding_paid += payment
+    position.funding_paid += payment
+    position.last_funding_at = now
+
+
+def _check_exits(
+    session: Session,
+    settings: Settings,
+    feed: FuturesMarkFeed | None,
+    account: BotAccount,
+) -> None:
+    state = _account_state(session, settings, feed, account)
+    now = datetime.now(UTC)
+    quotes = feed.quotes() if feed is not None else {}
+    for position in list(state["positions"]):
+        quote = quotes.get(position.symbol)
+        if quote is not None:
+            _apply_funding(account, position, quote, now)
+        price = state["prices"].get(position.symbol)
+        if price is None:
+            continue
+        if (position.side == "long" and price <= position.liquidation_price) or (
+            position.side == "short" and price >= position.liquidation_price
+        ):
+            _close_position(session, settings, feed, position, reason="liquidation")
+            continue
+        if (position.side == "long" and price <= position.stop_price) or (
+            position.side == "short" and price >= position.stop_price
+        ):
+            _close_position(session, settings, feed, position, reason="stop")
+            continue
+        if (position.side == "long" and price >= position.take_profit_price) or (
+            position.side == "short" and price <= position.take_profit_price
+        ):
+            _close_position(session, settings, feed, position, reason="take_profit")
+            continue
+        if now >= position.time_stop_at:
+            _close_position(session, settings, feed, position, reason="time_stop")
+
+
+def _snapshot(
+    session: Session, settings: Settings, feed: FuturesMarkFeed | None, account: BotAccount
+) -> None:
+    state = _account_state(session, settings, feed, account)
+    latest = session.scalar(
+        select(BotSnapshot)
+        .where(BotSnapshot.account_id == account.id)
+        .order_by(BotSnapshot.created_at.desc())
+        .limit(1)
+    )
+    if latest is not None:
+        created = latest.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - created).total_seconds() < 60:
+            return
+    session.add(
+        BotSnapshot(
+            account_id=account.id,
+            cash=float(state["cash"]),
+            equity=float(state["equity"]),
+            margin_used=float(state["margin_used"]),
+            realized_pnl=float(state["realized_pnl"]),
+            unrealized_pnl=float(state["unrealized_pnl"]),
+            open_positions=int(state["open_positions"]),
+        )
+    )
+
+
+def run_bots(
+    settings: Settings,
+    database: Database,
+    feed: FuturesMarkFeed | None,
+) -> dict[str, int]:
+    if not settings.bots.enabled:
+        return {"accounts": 0, "opened": 0, "closed": 0}
+    accounts = ensure_bots(settings, database)
+    opened = 0
+    closed_before = 0
+    with database.session() as session:
+        snapshot = intelligence_snapshot(session, settings, database)
+        for account in accounts:
+            account = session.get(BotAccount, account.id)
+            if account is None:
+                continue
+            before = len(_positions(session, account.id))
+            _check_exits(session, settings, feed, account)
+            after = len(_positions(session, account.id))
+            closed_before += before - after
+            if account.enabled:
+                state = _account_state(session, settings, feed, account)
+                open_symbols = {p.symbol for p in state["positions"]}
+                cooldown_start = datetime.now(UTC) - timedelta(
+                    minutes=settings.bots.cooldown_minutes
+                )
+                recent_closed = set(
+                    session.scalars(
+                        select(BotPosition.symbol).where(
+                            BotPosition.account_id == account.id,
+                            BotPosition.status == "closed",
+                            BotPosition.exit_time >= cooldown_start,
+                        )
+                    ).all()
+                )
+                candidates = strategy_signals(account.strategy, snapshot, settings)
+                # Opposite signal exits
+                for position in list(state["positions"]):
+                    candidate = next(
+                        (item for item in candidates if item["symbol"] == position.symbol),
+                        None,
+                    )
+                    if (
+                        candidate is not None
+                        and candidate["side"] != position.side
+                        and candidate["confidence"] >= 0.25
+                    ):
+                        _close_position(
+                            session,
+                            settings,
+                            feed,
+                            position,
+                            reason="opposite_signal",
+                        )
+                        open_symbols.discard(position.symbol)
+                entry_minute = datetime.now(UTC).strftime("%Y%m%d%H%M")
+                if account.last_entry_minute != entry_minute:
+                    opened_here = 0
+                    for candidate in candidates:
+                        if opened_here >= settings.bots.max_new_per_cycle:
+                            break
+                        if (
+                            candidate["symbol"] in open_symbols
+                            or candidate["symbol"] in recent_closed
+                        ):
+                            continue
+                        position = _open_position(session, settings, feed, account, candidate)
+                        if position is not None:
+                            open_symbols.add(position.symbol)
+                            opened += 1
+                            opened_here += 1
+                    if opened_here:
+                        account.last_entry_minute = entry_minute
+            _snapshot(session, settings, feed, account)
+    return {"accounts": len(accounts), "opened": opened, "closed": closed_before}
+
+
+def _trade_stats(session: Session, account_id: int) -> dict[str, Any]:
+    closed = list(
+        session.scalars(
+            select(BotPosition).where(
+                BotPosition.account_id == account_id,
+                BotPosition.status == "closed",
+            )
+        ).all()
+    )
+    wins = [trade for trade in closed if trade.realized_pnl > 0]
+    losses = [trade for trade in closed if trade.realized_pnl < 0]
+    gross_profit = sum(trade.realized_pnl for trade in wins)
+    gross_loss = -sum(trade.realized_pnl for trade in losses)
+    return {
+        "trades": len(closed),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": len(wins) / len(closed) * 100 if closed else 0.0,
+        "profit_factor": gross_profit / gross_loss if gross_loss > 0 else None,
+        "average_win": gross_profit / len(wins) if wins else 0.0,
+        "average_loss": -gross_loss / len(losses) if losses else 0.0,
+    }
+
+
+def _bot_detail(
+    session: Session, settings: Settings, feed: FuturesMarkFeed | None, account: BotAccount
+) -> dict[str, Any]:
+    state = _account_state(session, settings, feed, account)
+    stats = _trade_stats(session, account.id)
+    snapshots = list(
+        session.scalars(
+            select(BotSnapshot)
+            .where(BotSnapshot.account_id == account.id)
+            .order_by(BotSnapshot.created_at.desc())
+            .limit(300)
+        ).all()
+    )
+    peak = 0.0
+    max_drawdown = 0.0
+    curve = []
+    for snapshot in reversed(snapshots):
+        peak = max(peak, snapshot.equity)
+        drawdown = (snapshot.equity / peak - 1) * 100 if peak > 0 else 0
+        max_drawdown = min(max_drawdown, drawdown)
+        curve.append(
+            {
+                "time": snapshot.created_at.isoformat(),
+                "equity": snapshot.equity,
+                "drawdown": drawdown,
+            }
+        )
+    decisions = session.scalars(
+        select(BotDecision)
+        .where(BotDecision.account_id == account.id)
+        .order_by(BotDecision.created_at.desc())
+        .limit(30)
+    ).all()
+    return {
+        "key": account.key,
+        "name": account.name,
+        "strategy": account.strategy,
+        "model_version": account.model_version,
+        "enabled": account.enabled,
+        "starting_balance": account.starting_balance,
+        "equity": state["equity"],
+        "cash": state["cash"],
+        "available_margin": state["available_margin"],
+        "margin_used": state["margin_used"],
+        "unrealized_pnl": state["unrealized_pnl"],
+        "realized_pnl": state["realized_pnl"],
+        "fees_paid": state["fees_paid"],
+        "funding_paid": state["funding_paid"],
+        "net_profit": state["equity"] - account.starting_balance,
+        "return_pct": (
+            (state["equity"] / account.starting_balance - 1) * 100
+            if account.starting_balance > 0
+            else 0
+        ),
+        "max_drawdown_pct": max_drawdown,
+        **stats,
+        "open_positions": [
+            {
+                "id": position.id,
+                "symbol": position.symbol,
+                "side": position.side,
+                "quantity": position.quantity,
+                "entry_price": position.entry_price,
+                "mark_price": state["prices"].get(position.symbol, position.entry_price),
+                "margin": position.margin,
+                "leverage": position.leverage,
+                "stop_price": position.stop_price,
+                "take_profit_price": position.take_profit_price,
+                "liquidation_price": position.liquidation_price,
+                "unrealized_pnl": (
+                    state["prices"].get(position.symbol, position.entry_price)
+                    - position.entry_price
+                )
+                * position.quantity
+                * (1 if position.side == "long" else -1),
+                "entry_time": position.entry_time.isoformat(),
+                "time_stop_at": position.time_stop_at.isoformat(),
+                "confidence": position.entry_confidence,
+                "funding_paid": position.funding_paid,
+                "reason": position.reason,
+            }
+            for position in state["positions"]
+        ],
+        "decisions": [
+            {
+                "symbol": item.symbol,
+                "action": item.action,
+                "confidence": item.confidence,
+                "reason": item.reason,
+                "created_at": item.created_at.isoformat(),
+            }
+            for item in decisions
+        ],
+        "equity_curve": curve,
+    }
+
+
+def bot_summaries(
+    settings: Settings,
+    database: Database,
+    feed: FuturesMarkFeed | None,
+) -> list[dict[str, Any]]:
+    ensure_bots(settings, database)
+    with database.session() as session:
+        accounts = list(session.scalars(select(BotAccount).order_by(BotAccount.id)).all())
+        return [_bot_detail(session, settings, feed, account) for account in accounts]
+
+
+def bot_detail(
+    settings: Settings,
+    database: Database,
+    feed: FuturesMarkFeed | None,
+    key: str,
+) -> dict[str, Any] | None:
+    ensure_bots(settings, database)
+    with database.session() as session:
+        account = session.scalar(select(BotAccount).where(BotAccount.key == key))
+        if account is None:
+            return None
+        return _bot_detail(session, settings, feed, account)
+
+
+def set_bot_enabled(
+    settings: Settings,
+    database: Database,
+    key: str,
+    enabled: bool,
+) -> dict[str, Any] | None:
+    ensure_bots(settings, database)
+    with database.session() as session:
+        account = session.scalar(select(BotAccount).where(BotAccount.key == key))
+        if account is None:
+            return None
+        account.enabled = enabled
+        session.flush()
+        return {
+            "key": account.key,
+            "name": account.name,
+            "enabled": account.enabled,
+        }

@@ -30,7 +30,7 @@ from nexus.ingestion.universe import (
 )
 from nexus.intelligence.signals import aggregate_signals, risk_checks
 from nexus.intelligence.technical.features import compute_features, summarize
-from nexus.quant.model import train_and_predict
+from nexus.quant.model import train_and_predict, train_directional
 from nexus.reporting.daily import render_daily_report, write_daily_report
 from nexus.reporting.notes import write_event_note
 from nexus.storage.db import Database
@@ -417,6 +417,51 @@ def command_train(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def command_train_directional(settings: Settings, args: argparse.Namespace) -> int:
+    database = _database(settings)
+    stats = train_directional(
+        settings,
+        database,
+        horizon=args.horizon,
+        min_barrier=args.barrier,
+    )
+    database.dispose()
+    print(json.dumps(stats, indent=2, default=str))
+    return 0
+
+
+def command_backtest_bots(settings: Settings, args: argparse.Namespace) -> int:
+    from nexus.execution.bot_backtest import run_bot_backtest
+
+    database = _database(settings)
+    result = run_bot_backtest(settings, database, model_version=args.model_version)
+    database.dispose()
+    print(
+        json.dumps(
+            {
+                "model_version": result["model_version"],
+                "holdout_start": result["holdout_start"],
+                "holdout_end": result["holdout_end"],
+                "bots": [
+                    {
+                        "key": bot["key"],
+                        "equity": bot["equity"],
+                        "net_profit": bot["net_profit"],
+                        "return_pct": bot["return_pct"],
+                        "win_rate": bot["win_rate"],
+                        "profit_factor": bot["profit_factor"],
+                        "max_drawdown_pct": bot["max_drawdown_pct"],
+                        "trades": bot["trades"],
+                    }
+                    for bot in result["bots"]
+                ],
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def command_obsidian_daily(settings: Settings, args: argparse.Namespace) -> int:
     database = _database(settings)
     try:
@@ -539,6 +584,13 @@ def build_parser() -> argparse.ArgumentParser:
     train = sub.add_parser("train", help="Train the XGBoost prediction baseline")
     train.add_argument("--horizon", type=int, default=8, help="Forward horizon in candles")
     train.add_argument("--threshold", type=float, default=0.55, help="Long probability threshold")
+    train_dir = sub.add_parser("train-directional", help="Train the 3-class long/short 1m model")
+    train_dir.add_argument("--horizon", type=int, default=15)
+    train_dir.add_argument("--barrier", type=float, default=0.003)
+    backtest_bots = sub.add_parser(
+        "backtest-bots", help="Compare the three bot strategies on the model holdout"
+    )
+    backtest_bots.add_argument("--model-version", default=None)
 
     download = sub.add_parser("download", help="Download historical candles")
     download.add_argument("--days", type=int, default=None)
@@ -600,6 +652,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "risk": command_risk,
         "daily-preview": command_daily_preview,
         "train": command_train,
+        "train-directional": command_train_directional,
+        "backtest-bots": command_backtest_bots,
         "bootstrap": command_bootstrap,
     }
     try:

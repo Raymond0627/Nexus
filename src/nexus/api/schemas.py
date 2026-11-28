@@ -331,6 +331,10 @@ class SignalRow(BaseModel):
     conviction: float
     technical_score: float | None = None
     prediction_probability: float | None = None
+    p_long: float | None = None
+    p_short: float | None = None
+    p_neutral: float | None = None
+    model_direction: str | None = None
     news_score: float | None = None
     derivatives_score: float | None = None
     macro_regime: str
@@ -595,6 +599,10 @@ class FuturesSignalRow(BaseModel):
     conviction: float
     technical_score: float | None = None
     prediction_probability: float | None = None
+    p_long: float | None = None
+    p_short: float | None = None
+    p_neutral: float | None = None
+    model_direction: str | None = None
     news_score: float | None = None
     derivatives_score: float | None = None
     macro_regime: str
@@ -628,3 +636,102 @@ class FuturesRiskResponse(BaseModel):
     account: dict
     open_symbols: list[str]
     limits: dict
+
+
+class DirectionalPredictionRow(BaseModel):
+    asset: str
+    p_long: float
+    p_short: float
+    p_neutral: float
+    direction: str
+    confidence: float
+    feature_timestamp: str
+    predicted_at: str
+
+
+class DirectionalModelInfo(BaseModel):
+    version: str
+    dataset_version: str
+    horizon_candles: int
+    barrier_pct: float
+    train_rows: int
+    test_rows: int
+    metrics: dict
+    created_at: str
+
+
+class DirectionalResponse(BaseModel):
+    as_of: str
+    model: DirectionalModelInfo | None
+    count: int
+    rows: list[DirectionalPredictionRow]
+
+
+class BotPositionRow(BaseModel):
+    id: int
+    symbol: str
+    side: str
+    quantity: float
+    entry_price: float
+    mark_price: float
+    margin: float
+    leverage: float
+    stop_price: float
+    take_profit_price: float
+    liquidation_price: float
+    unrealized_pnl: float
+    entry_time: str
+    time_stop_at: str
+    confidence: float
+    funding_paid: float = 0.0
+    reason: str
+
+
+class BotDecisionRow(BaseModel):
+    symbol: str
+    action: str
+    confidence: float
+    reason: str
+    created_at: str
+
+
+class BotSummary(BaseModel):
+    key: str
+    name: str
+    strategy: str
+    model_version: str | None
+    enabled: bool
+    starting_balance: float
+    equity: float
+    cash: float
+    available_margin: float
+    margin_used: float
+    unrealized_pnl: float
+    realized_pnl: float
+    fees_paid: float
+    funding_paid: float
+    net_profit: float
+    return_pct: float
+    max_drawdown_pct: float
+    trades: int
+    wins: int
+    losses: int
+    win_rate: float
+    profit_factor: float | None = None
+    average_win: float
+    average_loss: float
+    open_positions: list[BotPositionRow]
+    decisions: list[BotDecisionRow]
+    equity_curve: list[dict]
+
+
+class BotsResponse(BaseModel):
+    as_of: str
+    count: int
+    bots: list[BotSummary]
+
+
+class BotToggleResponse(BaseModel):
+    ok: bool
+    message: str
+    bot: dict

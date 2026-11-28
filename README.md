@@ -21,9 +21,9 @@ enforced by the application. Nothing here is financial advice.**
 | 7 — Social intelligence | Not yet — free Reddit RSS is rate-limited |
 | 8 — Macro: free DXY / S&P 500 / US 10Y proxies | Done |
 | 9 — AI router + Obsidian research memory | Router, event notes, daily report implemented; local `.env` keys configured |
-| 10 — Prediction model | Done: triple-barrier + XGBoost, walk-forward, calibration, event study |
+| 10 — Prediction model | Done: symmetric 3-class long/short/neutral model + legacy triple-barrier baseline |
 | 11 — Signal + risk engine | Done: aggregation, no-trade state, sizing, exposure, correlation, kill switch |
-| 12 — Paper execution | Done: spot + perpetual-futures paper, manual/auto approval, fees, funding, liquidation |
+| 12 — Paper execution | Done: spot, perpetual futures, and three autonomous Bot Lab accounts |
 | 13 — Dashboard completion | Done: predictions, model lab, backtesting, paper, portfolio, research |
 | 14 — QA and integration | Done: tests, Ruff, build, API contract checks |
 | 15 — Seven-day paper observation | Pending; requires a real, continuous seven-day run |
@@ -71,6 +71,8 @@ public market data works without any key.
 .\.venv\Scripts\python.exe -m nexus.cli macro
 .\.venv\Scripts\python.exe -m nexus.cli futures-data --days 7
 .\.venv\Scripts\python.exe -m nexus.cli train --horizon 8 --threshold 0.55
+.\.venv\Scripts\python.exe -m nexus.cli train-directional --horizon 15 --barrier 0.003
+.\.venv\Scripts\python.exe -m nexus.cli backtest-bots
 .\.venv\Scripts\python.exe -m nexus.cli signals --limit 12
 .\.venv\Scripts\python.exe -m nexus.cli risk
 .\.venv\Scripts\python.exe -m nexus.cli obsidian-health
@@ -92,15 +94,16 @@ scripts\bootstrap_data.bat
 Current local dataset (at time of build):
 
 - **44 active crypto assets** after CoinGecko tokenized-stock filtering
-- **≈553,000 candles** across 1h/4h/1d
+- **1.9M 1m candles** across 44 assets (30 days) plus 1h/4h/1d history
 - **132 technical feature series**
 - **114 news events** from 6 free feeds; 26 high-impact
 - **42 futures-covered assets** with funding/OI/positioning
 - **8 on-chain metrics** for BTC/ETH
 - **3 macro series** (DXY, S&P 500, US 10Y)
-- **1 XGBoost model run** with 44 latest predictions, 30 features, holdout and
-  walk-forward metrics, calibration bins, feature importance, and a cost-aware
-  holdout event study
+- **3-class directional model** with `P(long)`, `P(short)`, `P(neutral)`,
+  chronological holdout metrics, and a holdout prediction file
+- **Three Bot Lab paper accounts** with out-of-sample backtest and Start/Stop
+  controls
 
 Data lands in:
 
@@ -110,6 +113,24 @@ Data lands in:
 - `artifacts/models/` — joblib model artifacts (git-ignored)
 - `data/raw/` — timestamped provider snapshots and CoinGecko cache
 - `data/processed/universe.json` and `feature_summary.json`
+
+## Bot Lab (paper only)
+
+Open `/bots` in the dashboard. Each model has its own $10,000 paper account,
+1m entries, 5–30 minute holds, 0.25% risk per trade, and 3x default leverage
+(30x maximum). Bots are created **stopped**; press **Start bot** to enable one.
+
+| Model | Inputs | Holdout result (Nov 23–28, 2026) |
+|---|---|---|
+| Momentum Rules | Technical, derivatives, breadth, live depth | +3.21%, 47.5% win rate, PF 1.34 |
+| Event & Sentiment | Technical, news, AI news, derivatives, macro | +0.63%, 40.9% win rate, PF 1.28 |
+| Ensemble ML | 3-class model + technical/news/derivatives/breadth | +3.05%, 49.4% win rate, PF 1.41 |
+
+The pure 1m technical/news short side was negative after fees in the holdout,
+so Momentum and Event & Sentiment are long-biased. Ensemble ML trades both
+sides and was profitable on both. Order-book depth and BTC/ETH on-chain
+activity are live-only vetoes, not backtest features. Past paper results do not
+guarantee future profit.
 
 ## Run the app
 

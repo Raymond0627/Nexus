@@ -364,6 +364,10 @@ export interface SignalRow {
   conviction: number;
   technical_score: number | null;
   prediction_probability: number | null;
+  p_long?: number | null;
+  p_short?: number | null;
+  p_neutral?: number | null;
+  model_direction?: string | null;
   news_score: number | null;
   derivatives_score: number | null;
   macro_regime: string;
@@ -581,6 +585,10 @@ export interface FuturesSignalRow {
   conviction: number;
   technical_score: number | null;
   prediction_probability: number | null;
+  p_long?: number | null;
+  p_short?: number | null;
+  p_neutral?: number | null;
+  model_direction?: string | null;
   news_score: number | null;
   derivatives_score: number | null;
   macro_regime: string;
@@ -614,4 +622,149 @@ export interface FuturesRiskResponse {
   account: Record<string, number | string>;
   open_symbols: string[];
   limits: Record<string, number>;
+}
+
+export interface DirectionalPredictionRow {
+  asset: string;
+  p_long: number;
+  p_short: number;
+  p_neutral: number;
+  direction: string;
+  confidence: number;
+  feature_timestamp: string;
+  predicted_at: string;
+}
+
+export interface DirectionalModelInfo {
+  version: string;
+  dataset_version: string;
+  horizon_candles: number;
+  barrier_pct: number;
+  train_rows: number;
+  test_rows: number;
+  metrics: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface DirectionalResponse {
+  as_of: string;
+  model: DirectionalModelInfo | null;
+  count: number;
+  rows: DirectionalPredictionRow[];
+}
+
+export interface BotPosition {
+  id: number;
+  symbol: string;
+  side: string;
+  quantity: number;
+  entry_price: number;
+  mark_price: number;
+  margin: number;
+  leverage: number;
+  stop_price: number;
+  take_profit_price: number;
+  liquidation_price: number;
+  unrealized_pnl: number;
+  entry_time: string;
+  time_stop_at: string;
+  confidence: number;
+  funding_paid: number;
+  reason: string;
+}
+
+export interface BotDecision {
+  symbol: string;
+  action: string;
+  confidence: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface BotSummary {
+  key: string;
+  name: string;
+  strategy: string;
+  model_version: string | null;
+  enabled: boolean;
+  starting_balance: number;
+  equity: number;
+  cash: number;
+  available_margin: number;
+  margin_used: number;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  fees_paid: number;
+  funding_paid: number;
+  net_profit: number;
+  return_pct: number;
+  max_drawdown_pct: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  profit_factor: number | null;
+  average_win: number;
+  average_loss: number;
+  open_positions: BotPosition[];
+  decisions: BotDecision[];
+  equity_curve: Array<{ time: string; equity: number; drawdown: number }>;
+}
+
+export interface BotsResponse {
+  as_of: string;
+  count: number;
+  bots: BotSummary[];
+}
+
+export interface BotToggleResponse {
+  ok: boolean;
+  message: string;
+  bot: { key: string; name: string; enabled: boolean };
+}
+
+export interface BotBacktestBot {
+  key: string;
+  name: string;
+  color: string;
+  starting_balance: number;
+  equity: number;
+  net_profit: number;
+  return_pct: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number;
+  profit_factor: number | null;
+  average_win: number;
+  average_loss: number;
+  max_drawdown_pct: number;
+  fees_paid: number;
+  funding_paid: number;
+  long_trades: number;
+  short_trades: number;
+  long_pnl: number;
+  short_pnl: number;
+  open_positions: number;
+  open_unrealized: number;
+  equity_curve: Array<{ time: string; equity: number }>;
+}
+
+export interface BotBacktestResponse {
+  available: boolean;
+  as_of?: string;
+  model_version?: string;
+  holdout_start?: string;
+  holdout_end?: string;
+  bars?: number;
+  assets?: number;
+  news_events?: number;
+  ai_events?: number;
+  starting_balance?: number;
+  risk_per_trade_pct?: number;
+  leverage?: number;
+  time_stop_minutes?: number;
+  bots?: BotBacktestBot[];
+  live_only?: string[];
+  disclaimer?: string;
 }

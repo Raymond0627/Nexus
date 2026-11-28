@@ -72,6 +72,28 @@ class TradingConfig(BaseModel):
         return self
 
 
+class BotsConfig(BaseModel):
+    enabled: bool = True
+    starting_balance: float = Field(default=10_000.0, gt=0)
+    default_leverage: float = Field(default=3.0, ge=1, le=30)
+    max_leverage: float = Field(default=30.0, ge=1, le=30)
+    risk_per_trade_pct: float = Field(default=0.25, gt=0, le=5)
+    daily_loss_limit_pct: float = Field(default=2.0, gt=0, le=20)
+    max_total_margin_pct: float = Field(default=50.0, gt=0, le=100)
+    max_notional_pct: float = Field(default=500.0, gt=0, le=2000)
+    cooldown_minutes: int = Field(default=5, ge=0, le=120)
+    time_stop_minutes: int = Field(default=30, ge=1, le=240)
+    max_new_per_cycle: int = Field(default=3, ge=1, le=20)
+    entry_threshold: float = Field(default=0.15, ge=0, le=1)
+    max_spread_bps: float = Field(default=10.0, gt=0, le=100)
+
+    @model_validator(mode="after")
+    def _caps(self) -> BotsConfig:
+        if self.default_leverage > self.max_leverage:
+            raise ValueError("bots.default_leverage must not exceed max_leverage")
+        return self
+
+
 class FuturesConfig(BaseModel):
     """Paper-only perpetual futures simulator settings."""
 
@@ -247,6 +269,7 @@ class Settings(BaseSettings):
     app: AppConfig = Field(default_factory=AppConfig)
     trading: TradingConfig = Field(default_factory=TradingConfig)
     futures: FuturesConfig = Field(default_factory=FuturesConfig)
+    bots: BotsConfig = Field(default_factory=BotsConfig)
     providers: ProviderConfig = Field(default_factory=ProviderConfig)
     universe: UniverseConfig = Field(default_factory=UniverseConfig)
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)

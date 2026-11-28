@@ -21,6 +21,8 @@ export const pageLoaders = {
     import("./pages/PaperTrading").then((module) => ({ default: module.PaperTrading })),
   futures: () =>
     import("./pages/FuturesPaper").then((module) => ({ default: module.FuturesPaper })),
+  botLab: () =>
+    import("./pages/BotLab").then((module) => ({ default: module.BotLab })),
   portfolio: () =>
     import("./pages/Portfolio").then((module) => ({ default: module.Portfolio })),
   backtesting: () =>
@@ -44,6 +46,7 @@ const routeKeys: Record<string, PageKey> = {
   "/newsroom": "newsroom",
   "/paper": "paper",
   "/futures": "futures",
+  "/bots": "botLab",
   "/portfolio": "portfolio",
   "/backtesting": "backtesting",
   "/model-lab": "modelLab",
