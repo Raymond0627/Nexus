@@ -86,6 +86,8 @@ class BotsConfig(BaseModel):
     max_new_per_cycle: int = Field(default=3, ge=1, le=20)
     entry_threshold: float = Field(default=0.15, ge=0, le=1)
     max_spread_bps: float = Field(default=10.0, gt=0, le=100)
+    execution_mode: Literal["taker", "maker_post_only", "maker_then_taker"] = "maker_then_taker"
+    maker_tp: bool = True
 
     @model_validator(mode="after")
     def _caps(self) -> BotsConfig:

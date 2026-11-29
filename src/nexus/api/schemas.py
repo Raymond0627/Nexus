@@ -670,6 +670,8 @@ class DirectionalResponse(BaseModel):
 class BotPositionRow(BaseModel):
     id: int
     bracket_id: str = ""
+    entry_mode: str = "taker"
+    exit_mode: str = ""
     symbol: str
     side: str
     quantity: float
@@ -738,6 +740,8 @@ class BotSummary(BaseModel):
     break_even_win_rate: float = 0.0
     ev_accepted: int = 0
     ev_rejected: int = 0
+    maker_fill_rate: float = 0.0
+    maker_tp_rate: float = 0.0
     open_positions: list[BotPositionRow]
     decisions: list[BotDecisionRow]
     equity_curve: list[dict]

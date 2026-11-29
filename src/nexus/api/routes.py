@@ -1075,12 +1075,22 @@ def get_bot_signals(
         raise HTTPException(status_code=404, detail=f"Unknown bot: {key}")
     timeframe = str(detail.get("timeframe", "1m"))
     feed = _futures_feed(request)
+    streaming = getattr(request.app.state, "streaming", None)
+    microstructure = {}
+    if streaming is not None and hasattr(streaming, "microstructure"):
+        microstructure = {
+            symbol: streaming.microstructure(symbol) for symbol in settings.streaming.symbols
+        }
     if timeframe == "1s":
-        candidates = bot_engine.tick_scalper_signals(feed, settings)
+        candidates = bot_engine.tick_scalper_signals(feed, settings, microstructure=microstructure)
     else:
         with database.session() as session:
             snapshot = bot_engine.intelligence_snapshot(
-                session, settings, database, timeframe=timeframe
+                session,
+                settings,
+                database,
+                timeframe=timeframe,
+                microstructure=microstructure,
             )
             candidates = bot_engine.strategy_signals(key, snapshot, settings)
     equity = float(detail["equity"])

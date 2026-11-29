@@ -956,6 +956,7 @@ export function FuturesPaper() {
                   <span>P&L</span><strong className={selectedTrade.pnl >= 0 ? "positive" : "negative"}>{money(selectedTrade.pnl)}</strong>
                   <span>Return</span><strong className={selectedTrade.return_pct >= 0 ? "positive" : "negative"}>{formatPercent(selectedTrade.return_pct, 2)}</strong>
                   <span>Exit reason</span><strong>{titleCase(selectedTrade.exit_reason)}</strong>
+                  <span>Entry / exit mode</span><strong>{titleCase(selectedTrade.entry_mode)} / {titleCase(selectedTrade.exit_mode || "taker")}</strong>
                   <span>EV net edge</span><strong>{selectedTrade.ev_net_edge_pct.toFixed(3)}%</strong>
                   <span>EV cost</span><strong>{selectedTrade.ev_cost_pct.toFixed(3)}%</strong>
                   <span>TP / cost</span><strong>{selectedTrade.ev_tp_cost_multiple.toFixed(2)}x</strong>
@@ -1013,6 +1014,7 @@ export function FuturesPaper() {
                   <span>Win <b>{formatPercent(bot.win_rate, 1)}</b> / BE <b>{formatPercent(bot.break_even_win_rate, 1)}</b></span>
                   <span>PF <b>{bot.profit_factor ? formatScore(bot.profit_factor) : "—"}</b></span>
                   <span>Fee/trade <b>{money(bot.average_fee)}</b></span>
+                  <span>Maker <b>{formatPercent(bot.maker_fill_rate, 0)}</b></span>
                   <span>EV rejects <b className="negative">{bot.ev_rejected}</b></span>
                 </div>
               ))}
@@ -1059,6 +1061,7 @@ export function FuturesPaper() {
                   <div><span>Max hold</span><strong>{bot.plan.max_hold}</strong></div>
                   <div><span>Risk</span><strong>{bot.plan.risk_pct}% · {bot.plan.leverage}x</strong></div>
                   <div><span>EV gate</span><strong>{bot.plan.ev_gate}</strong></div>
+                  <div><span>Execution</span><strong>{titleCase(bot.plan.execution.replace(/_/g, " "))}</strong></div>
                 </div>
                 <div className="futures-bot-metrics">
                   <span>Equity <strong>{money(bot.equity)}</strong></span>

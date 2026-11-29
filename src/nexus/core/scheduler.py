@@ -46,10 +46,12 @@ class MarketScheduler:
         database: Database,
         *,
         futures_marks: FuturesMarkFeed | None = None,
+        streaming: object | None = None,
     ) -> None:
         self.settings = settings
         self.database = database
         self.futures_marks = futures_marks
+        self.streaming = streaming
         self.scheduler = BackgroundScheduler(timezone="UTC")
         self._started = False
         self._news_analyzer: NewsAIAnalyzer | None = None
@@ -386,6 +388,7 @@ class MarketScheduler:
             self.settings,
             self.database,
             self.futures_marks,
+            streaming=self.streaming,
             exclude_timeframe="1s",
         )
         if stats["opened"] or stats["closed"]:
@@ -397,6 +400,7 @@ class MarketScheduler:
             self.settings,
             self.database,
             self.futures_marks,
+            streaming=self.streaming,
             only_timeframe="1s",
         )
         if stats["opened"] or stats["closed"]:

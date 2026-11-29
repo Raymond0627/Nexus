@@ -73,7 +73,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             streaming = StreamingService(settings, feed=futures_marks)
             streaming.start()
         if settings.analysis.scheduler_enabled:
-            scheduler = MarketScheduler(settings, database, futures_marks=futures_marks)
+            scheduler = MarketScheduler(
+                settings,
+                database,
+                futures_marks=futures_marks,
+                streaming=streaming,
+            )
             scheduler.start()
         app.state.scheduler = scheduler
         app.state.streaming = streaming

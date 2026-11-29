@@ -231,6 +231,16 @@ The `1s` timeframe is a tick-momentum demo:
 
 It is expected to be noisy. The EV gate is designed to reject targets that cannot cover fees and slippage; if no high-quality tick setup passes, the bot correctly stays idle. Use it for observation, not as the primary edge.
 
+### Maker-first execution
+
+`bots.execution_mode` controls entry behavior:
+
+- `taker` — immediate taker fills.
+- `maker_post_only` — skip entries that do not cross the best bid/ask.
+- `maker_then_taker` — try maker, fall back to taker.
+
+`bots.maker_tp` lets take-profit exits use maker fees; stops and time stops remain taker. The paper fill model is a deterministic 1-second approximation, not an exchange queue simulator.
+
 ### Bot scheduler behavior
 
 - Candle bots: every 15 seconds.

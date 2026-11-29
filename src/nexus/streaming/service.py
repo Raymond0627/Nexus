@@ -15,6 +15,7 @@ import websockets
 
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.core.settings import Settings
+from nexus.intelligence.microstructure import compute_microstructure
 from nexus.streaming.recorder import StreamRecorder
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,9 @@ class StreamingService:
             for symbol in self._symbols
         }
         self._latencies: deque[float] = deque(maxlen=settings.streaming.latency_window)
+        self._snapshot_history: dict[str, deque[dict[str, Any]]] = {
+            symbol: deque(maxlen=120) for symbol in self._symbols
+        }
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -212,6 +216,12 @@ class StreamingService:
                 for row in rows:
                     self.recorder.push(row)
                 self.recorder.maybe_flush()
+            if rows:
+                with self._lock:
+                    for row in rows:
+                        history = self._snapshot_history.get(row["symbol"])
+                        if history is not None:
+                            history.append(row)
             with self._lock:
                 self._snapshots += 1
 
@@ -345,6 +355,11 @@ class StreamingService:
                 state.vwap_numerator = 0.0
                 state.vwap_denominator = 0.0
         return rows
+
+    def microstructure(self, symbol: str) -> dict[str, Any]:
+        with self._lock:
+            rows = list(self._snapshot_history.get(symbol.upper(), ()))
+        return compute_microstructure(rows)
 
     def status(self) -> dict[str, Any]:
         with self._lock:

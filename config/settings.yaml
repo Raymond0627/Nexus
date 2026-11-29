@@ -64,6 +64,8 @@ bots:
   max_new_per_cycle: 3
   entry_threshold: 0.15
   max_spread_bps: 10
+  execution_mode: maker_then_taker
+  maker_tp: true
 
 ev_gate:
   enabled: true

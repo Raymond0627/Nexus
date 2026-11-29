@@ -266,3 +266,22 @@ def test_ev_gate_monitors_candle_edge_but_enforces_tp_multiple() -> None:
     assert result.accepted is True
     assert result.net_edge_pct < 0
     assert "edge monitor" in result.reason
+
+
+def test_maker_fill_conditions() -> None:
+    from nexus.execution.bots import _maker_limit_fill
+
+    micro = {"best_bid": 100.0, "best_ask": 100.1, "last_trade_price": 100.0}
+    limit, filled = _maker_limit_fill("long", micro)
+    assert limit == 100.0
+    assert filled is True
+    _, filled = _maker_limit_fill("short", micro)
+    assert filled is False
+
+    micro = {"best_bid": 100.0, "best_ask": 100.1, "last_trade_price": 100.1}
+    _, filled = _maker_limit_fill("short", micro)
+    assert filled is True
+    _, filled = _maker_limit_fill("long", micro)
+    assert filled is False
+
+    assert _maker_limit_fill("long", {}) == (0.0, False)

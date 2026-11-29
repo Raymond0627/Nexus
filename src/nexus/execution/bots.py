@@ -186,6 +186,7 @@ def intelligence_snapshot(
     database: Database,
     *,
     timeframe: str | None = None,
+    microstructure: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     rows = queries.futures_market_rows(session, settings, timeframe=timeframe)
     macro = queries.macro_summary(session)
@@ -208,6 +209,7 @@ def intelligence_snapshot(
         "derivatives": derivatives,
         "directional": directional_map,
         "breadth": breadth,
+        "microstructure": microstructure or {},
     }
 
 
@@ -322,6 +324,21 @@ def _signal_for(
     directional = snapshot["directional"].get(asset)
     p_long = float(directional["p_long"]) if directional else 0.0
     p_short = float(directional["p_short"]) if directional else 0.0
+    micro = snapshot.get("microstructure", {}).get(row["symbol"], {})
+    micro_samples = int(micro.get("samples", 0) or 0)
+    if micro_samples >= 5:
+        if float(micro.get("spread_bps", 0.0)) > settings.bots.max_spread_bps:
+            return None
+        book_imbalance = float(micro.get("book_imbalance", 0.0))
+        trade_imbalance = float(micro.get("trade_imbalance_5s", 0.0))
+        if book_imbalance < -0.6 and technical > 0:
+            return None
+        if book_imbalance > 0.6 and technical < 0:
+            return None
+        if trade_imbalance < -0.8 and technical > 0:
+            return None
+        if trade_imbalance > 0.8 and technical < 0:
+            return None
     evaluated = evaluate_strategy(
         key,
         technical=technical,
@@ -362,6 +379,8 @@ def _signal_for(
         "confidence": abs(score),
         "p_win": p_win,
         "bracket_preset": "volatility_scaled",
+        "microstructure": micro,
+        "microstructure_score": float(micro.get("microstructure_score", 0.0) or 0.0),
         "price": row.get("price"),
         "technical": technical,
         "news": news,
@@ -401,10 +420,12 @@ def strategy_signals(
 def tick_scalper_signals(
     feed: FuturesMarkFeed | None,
     settings: Settings,
+    microstructure: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """1s tick-momentum entries for the high-frequency timeframe."""
     if feed is None:
         return []
+    micro_map = microstructure or {}
     allowed = (
         {symbol.upper() for symbol in settings.futures.symbols}
         if settings.futures.symbols
@@ -425,6 +446,20 @@ def tick_scalper_signals(
             continue
         technical = max(-1.0, min(1.0, change / 0.002))
         side = "long" if change > 0 else "short"
+        micro = micro_map.get(symbol, {})
+        if int(micro.get("samples", 0) or 0) >= 5:
+            if float(micro.get("spread_bps", 0.0)) > settings.bots.max_spread_bps:
+                continue
+            book_imbalance = float(micro.get("book_imbalance", 0.0))
+            trade_imbalance = float(micro.get("trade_imbalance_5s", 0.0))
+            if side == "long" and book_imbalance < -0.6:
+                continue
+            if side == "short" and book_imbalance > 0.6:
+                continue
+            if side == "long" and trade_imbalance < -0.8:
+                continue
+            if side == "short" and trade_imbalance > 0.8:
+                continue
         signals.append(
             {
                 "symbol": symbol,
@@ -444,11 +479,24 @@ def tick_scalper_signals(
                 "stop_distance": 0.003,
                 "p_win": min(0.9, 0.5 + 0.25 * abs(technical)),
                 "bracket_preset": "scalp_05",
+                "microstructure": micro,
+                "microstructure_score": float(micro.get("microstructure_score", 0.0) or 0.0),
                 "reasons": [f"tick momentum {change * 100:+.3f}% over {len(prices)} marks"],
             }
         )
     signals.sort(key=lambda item: item["confidence"], reverse=True)
     return signals
+
+
+def _maker_limit_fill(side: str, micro: dict[str, Any]) -> tuple[float, bool]:
+    best_bid = float(micro.get("best_bid", 0.0) or 0.0)
+    best_ask = float(micro.get("best_ask", 0.0) or 0.0)
+    last_trade = float(micro.get("last_trade_price", 0.0) or 0.0)
+    if best_bid <= 0 or best_ask <= 0 or last_trade <= 0:
+        return 0.0, False
+    if side == "long":
+        return best_bid, last_trade <= best_bid
+    return best_ask, last_trade >= best_ask
 
 
 def _open_position(
@@ -473,6 +521,35 @@ def _open_position(
         if signal["side"] == "short" and imbalance > 0.35:
             return None
     signal["orderbook_imbalance"] = imbalance
+    micro = signal.get("microstructure") or {}
+    execution_mode = settings.bots.execution_mode
+    maker_limit = 0.0
+    maker_fill = False
+    if execution_mode != "taker":
+        maker_limit, maker_fill = _maker_limit_fill(signal["side"], micro)
+    if maker_fill:
+        entry_mode = "maker"
+    elif execution_mode == "maker_post_only":
+        session.add(
+            BotDecision(
+                account_id=account.id,
+                symbol=signal["symbol"],
+                action="maker_miss",
+                confidence=signal["confidence"],
+                reason="Post-only maker order would not fill",
+            )
+        )
+        return None
+    elif execution_mode == "maker_then_taker":
+        entry_mode = "taker_fallback"
+    else:
+        entry_mode = "taker"
+    entry_fee_pct = (
+        settings.futures.maker_fee_pct if entry_mode == "maker" else settings.futures.taker_fee_pct
+    )
+    entry_slippage_bps = 0.0 if entry_mode == "maker" else settings.futures.slippage_bps
+    signal["entry_mode"] = entry_mode
+    signal["maker_fill"] = maker_fill
     strategy = STRATEGIES.get(normalize_strategy_key(account.strategy))
     tp_multiple = strategy.tp_multiple if strategy else 1.0
     base_time_stop = strategy.time_stop_minutes if strategy else settings.bots.time_stop_minutes
@@ -514,18 +591,16 @@ def _open_position(
         stop_pct=provisional.stop_pct,
         hold_minutes=provisional.max_hold_seconds / 60.0,
         config=settings.ev_gate,
-        entry_fee_pct=settings.futures.taker_fee_pct,
+        entry_fee_pct=entry_fee_pct,
         exit_fee_pct=settings.futures.taker_fee_pct,
-        slippage_bps=settings.futures.slippage_bps,
+        slippage_bps=entry_slippage_bps,
         funding_rate_pct=(quote.funding_rate * 100.0) if quote is not None else 0.0,
         require_probability_edge=(
             account.timeframe in settings.ev_gate.require_probability_edge_timeframes
         ),
     )
     minute_key = datetime.now(UTC).strftime("%Y%m%d%H%M")
-    should_log_ev = (
-        account.last_ev_log_minute != minute_key if is_tick else True
-    )
+    should_log_ev = account.last_ev_log_minute != minute_key if is_tick else True
     if should_log_ev:
         session.add(
             EvDecision(
@@ -587,11 +662,14 @@ def _open_position(
             )
         )
         return None
-    slippage = price * settings.futures.slippage_bps / 10_000.0
-    fill = price + slippage if signal["side"] == "long" else price - slippage
+    if entry_mode == "maker" and maker_limit > 0:
+        fill = maker_limit
+    else:
+        slippage = price * settings.futures.slippage_bps / 10_000.0
+        fill = price + slippage if signal["side"] == "long" else price - slippage
     quantity = margin * leverage / fill
     notional = quantity * fill
-    fee = notional * settings.futures.taker_fee_pct / 100
+    fee = notional * entry_fee_pct / 100
     account.cash -= fee
     account.realized_pnl -= fee
     account.fees_paid += fee
@@ -613,6 +691,7 @@ def _open_position(
     position = BotPosition(
         account_id=account.id,
         bracket_id=bracket.bracket_id,
+        entry_mode=entry_mode,
         symbol=signal["symbol"],
         side=signal["side"],
         quantity=quantity,
@@ -656,6 +735,9 @@ def _open_position(
                     "p_win": ev.p_win,
                     "bracket_id": bracket.bracket_id,
                     "bracket_preset": bracket.preset,
+                    "entry_mode": entry_mode,
+                    "maker_fill": maker_fill,
+                    "microstructure": micro,
                     "ev_expected_gross_pct": ev.expected_gross_pct,
                     "ev_cost_pct": ev.cost_pct,
                     "ev_net_edge_pct": ev.net_edge_pct,
@@ -680,11 +762,16 @@ def _close_position(
         return
     state = _account_state(session, settings, feed, account)
     price = state["prices"].get(position.symbol, position.entry_price)
-    slippage = price * settings.futures.slippage_bps / 10_000.0
-    exit_price = price - slippage if position.side == "long" else price + slippage
+    exit_mode = "maker" if reason == "take_profit" and settings.bots.maker_tp else "taker"
+    if exit_mode == "maker":
+        exit_price = price
+        exit_fee = position.quantity * exit_price * settings.futures.maker_fee_pct / 100
+    else:
+        slippage = price * settings.futures.slippage_bps / 10_000.0
+        exit_price = price - slippage if position.side == "long" else price + slippage
+        exit_fee = position.quantity * exit_price * settings.futures.taker_fee_pct / 100
     direction = 1.0 if position.side == "long" else -1.0
     gross = (exit_price - position.entry_price) * position.quantity * direction
-    exit_fee = position.quantity * exit_price * settings.futures.taker_fee_pct / 100
     net = gross - exit_fee
     if reason == "liquidation":
         net = max(net, -position.margin)
@@ -695,6 +782,7 @@ def _close_position(
     position.exit_price = exit_price
     position.exit_time = datetime.now(UTC)
     position.exit_reason = reason
+    position.exit_mode = exit_mode
     position.fees_paid += exit_fee
     position.realized_pnl = gross - position.fees_paid - position.funding_paid
     session.add(
@@ -850,6 +938,7 @@ def run_bots(
     database: Database,
     feed: FuturesMarkFeed | None,
     *,
+    streaming: Any | None = None,
     only_timeframe: str | None = None,
     exclude_timeframe: str | None = None,
 ) -> dict[str, int]:
@@ -874,6 +963,10 @@ def run_bots(
             return {"accounts": len(accounts), "opened": 0, "closed": 0}
     opened = 0
     closed_before = 0
+    microstructure: dict[str, dict[str, Any]] = {}
+    if streaming is not None and hasattr(streaming, "microstructure"):
+        for symbol in settings.streaming.symbols:
+            microstructure[symbol] = streaming.microstructure(symbol)
     with database.session() as session:
         snapshots: dict[str, dict[str, Any]] = {}
         for account in accounts:
@@ -903,11 +996,15 @@ def run_bots(
                     ).all()
                 )
                 if account.timeframe == "1s":
-                    candidates = tick_scalper_signals(feed, settings)
+                    candidates = tick_scalper_signals(feed, settings, microstructure=microstructure)
                 else:
                     if account.timeframe not in snapshots:
                         snapshots[account.timeframe] = intelligence_snapshot(
-                            session, settings, database, timeframe=account.timeframe
+                            session,
+                            settings,
+                            database,
+                            timeframe=account.timeframe,
+                            microstructure=microstructure,
                         )
                     candidates = strategy_signals(
                         account.strategy, snapshots[account.timeframe], settings
@@ -1029,6 +1126,25 @@ def _bot_detail(
             EvDecision.created_at >= ev_since,
         )
     )
+    total_positions = session.scalar(
+        select(func.count()).select_from(BotPosition).where(BotPosition.account_id == account.id)
+    )
+    maker_entries = session.scalar(
+        select(func.count())
+        .select_from(BotPosition)
+        .where(
+            BotPosition.account_id == account.id,
+            BotPosition.entry_mode == "maker",
+        )
+    )
+    maker_tp = session.scalar(
+        select(func.count())
+        .select_from(BotPosition)
+        .where(
+            BotPosition.account_id == account.id,
+            BotPosition.exit_mode == "maker",
+        )
+    )
     market_rows = queries.futures_market_rows(
         session,
         settings,
@@ -1042,8 +1158,7 @@ def _bot_detail(
     params = STRATEGIES[normalize_strategy_key(account.strategy)]
     is_tick = account.timeframe == "1s"
     round_trip_cost_pct = (
-        settings.futures.taker_fee_pct * 2.0
-        + settings.futures.slippage_bps / 100.0 * 2.0
+        settings.futures.taker_fee_pct * 2.0 + settings.futures.slippage_bps / 100.0 * 2.0
     )
     if is_tick:
         stop_pct = 0.3
@@ -1142,6 +1257,7 @@ def _bot_detail(
                     else "net edge monitored"
                 )
             ),
+            "execution": settings.bots.execution_mode,
         },
         "last_scan_at": account.last_scan_at.isoformat() if account.last_scan_at else None,
         "last_signal_count": account.last_signal_count,
@@ -1178,11 +1294,15 @@ def _bot_detail(
         "break_even_win_rate": break_even_win_rate,
         "ev_accepted": int(ev_accepted or 0),
         "ev_rejected": int(ev_rejected or 0),
+        "maker_fill_rate": (maker_entries / total_positions * 100.0) if total_positions else 0.0,
+        "maker_tp_rate": (maker_tp / total_positions * 100.0) if total_positions else 0.0,
         **stats,
         "open_positions": [
             {
                 "id": position.id,
                 "bracket_id": position.bracket_id,
+                "entry_mode": position.entry_mode,
+                "exit_mode": position.exit_mode,
                 "symbol": position.symbol,
                 "side": position.side,
                 "quantity": position.quantity,
@@ -1282,6 +1402,8 @@ def bot_trades(
                 "account_key": account.key,
                 "account_name": account.name,
                 "bracket_id": position.bracket_id,
+                "entry_mode": position.entry_mode,
+                "exit_mode": position.exit_mode,
                 "symbol": position.symbol,
                 "side": position.side,
                 "entry_time": position.entry_time.isoformat() if position.entry_time else None,

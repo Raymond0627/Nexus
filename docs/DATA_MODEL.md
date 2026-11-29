@@ -350,6 +350,7 @@ Equity, cash, margin used, unrealized/realized P&L, open positions, drawdown.
 |---|---|
 | `account_id`, `symbol`, `side` | Identity |
 | `bracket_id` | Bracket identifier from the manager |
+| `entry_mode`, `exit_mode` | Maker / taker / fallback execution |
 | `quantity`, `entry_price`, `entry_time` | Entry |
 | `notional`, `margin`, `leverage` | Sizing |
 | `stop_price`, `take_profit_price`, `liquidation_price` | Risk |

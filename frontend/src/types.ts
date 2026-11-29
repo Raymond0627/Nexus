@@ -656,6 +656,8 @@ export interface DirectionalResponse {
 export interface BotPosition {
   id: number;
   bracket_id: string;
+  entry_mode: string;
+  exit_mode: string;
   symbol: string;
   side: string;
   quantity: number;
@@ -698,6 +700,7 @@ export interface BotSummary {
     risk_pct: number;
     leverage: number;
     ev_gate: string;
+    execution: string;
   };
   last_scan_at: string | null;
   last_signal_count: number;
@@ -728,6 +731,8 @@ export interface BotSummary {
   break_even_win_rate: number;
   ev_accepted: number;
   ev_rejected: number;
+  maker_fill_rate: number;
+  maker_tp_rate: number;
   open_positions: BotPosition[];
   decisions: BotDecision[];
   equity_curve: Array<{ time: string; equity: number; drawdown: number }>;
@@ -848,6 +853,8 @@ export interface BotTrade {
   account_key: string;
   account_name: string;
   bracket_id: string;
+  entry_mode: string;
+  exit_mode: string;
   symbol: string;
   side: string;
   entry_time: string | null;

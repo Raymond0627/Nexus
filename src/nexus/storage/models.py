@@ -531,6 +531,8 @@ class BotPosition(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account_id: Mapped[int] = mapped_column(Integer, index=True)
     bracket_id: Mapped[str] = mapped_column(String(64), default="")
+    entry_mode: Mapped[str] = mapped_column(String(24), default="taker")
+    exit_mode: Mapped[str] = mapped_column(String(24), default="")
     symbol: Mapped[str] = mapped_column(String(32), index=True)
     side: Mapped[str] = mapped_column(String(8), default="long")
     quantity: Mapped[float] = mapped_column(Float)

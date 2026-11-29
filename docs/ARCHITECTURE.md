@@ -4,7 +4,7 @@
 **Mode:** paper only; live order placement is disabled  
 **Backend:** Python 3.12 · FastAPI · SQLAlchemy · SQLite (WAL) · pandas · XGBoost  
 **Frontend:** React 18 · Vite · TypeScript · Recharts · lightweight-charts  
-**Current release:** Phase D — chart markers, bracket lines, trade log, EV telemetry (see `git log -1`)
+**Current release:** Phase E — microstructure features + maker-first paper fills (see `git log -1`)
 
 ---
 
@@ -621,6 +621,29 @@ The first scalping-improvement release adds:
 The candle-timeframe bots currently enforce the TP/cost multiple and log net edge for calibration; the 1s timeframe enforces the probability edge immediately. This staged rollout avoids discarding the existing 1m/5m strategies before their hit-rate calibration is available.
 
 ---
+
+### 11.9 Microstructure and maker-first execution (Phase E)
+
+Phase E adds a shared microstructure path used by both live bots and replay:
+
+- `src/nexus/intelligence/microstructure.py` computes spread, book imbalance, book-pressure change, 1s/5s/30s trade imbalance, trade intensity, 30s realized volatility, mark-vs-mid basis, best bid/ask, depth, and a composite microstructure score from recorded 1s snapshots.
+- Only rows at or before the requested `now` are visible, so replay cannot use future data.
+- `StreamingService` keeps a 120-second per-symbol snapshot history and exposes `microstructure(symbol)`.
+- Live bot signals use the same function; recorded Parquet can be loaded with `load_stream_snapshots` for replay.
+- Spread, book imbalance, and trade imbalance act as entry filters; values are recorded in `bot_decisions.sources_json`.
+
+Execution modes are configurable via `bots.execution_mode`:
+
+- `taker` — current behavior.
+- `maker_post_only` — enter at best bid/ask; skip if the last trade does not cross the limit.
+- `maker_then_taker` — try maker first, fall back to taker when no maker fill is detected.
+
+Paper maker/taker accounting:
+
+- Maker entries use the maker fee and no entry slippage.
+- Take-profit exits can use maker fee when `bots.maker_tp=true`; stops/time stops stay taker.
+- `entry_mode`, `exit_mode`, maker fill rate, and maker TP rate are stored and shown in telemetry.
+- The fill model is a deterministic 1-second approximation, not a queue-position-accurate exchange simulator. It logs the mode so maker-vs-taker results can be compared honestly.
 
 ## 12. API layer
 
