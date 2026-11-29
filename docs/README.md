@@ -12,6 +12,7 @@ This directory contains the architecture, API, data-model, and operations docume
 | [API.md](API.md) | HTTP API surface, conventions, endpoint catalog, request examples, and polling guidance. |
 | [DATA_MODEL.md](DATA_MODEL.md) | SQLite entities and relationships, Parquet layout, model artifacts, retention, and data-quality rules. |
 | [OPERATIONS.md](OPERATIONS.md) | Setup, runbooks, health checks, observation gate, backup, and troubleshooting. |
+| [SCALPING_GAP_REPORT.md](SCALPING_GAP_REPORT.md) | Phase A gap report for the Scalping Improvement Plan. |
 
 ## System at a glance
 
