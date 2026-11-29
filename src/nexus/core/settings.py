@@ -132,7 +132,7 @@ class EvGateConfig(BaseModel):
     """Fee-aware expected-value gate for bot entries."""
 
     enabled: bool = True
-    min_edge_multiple: float = Field(default=0.0, ge=0, le=10)
+    min_edge_multiple: float = Field(default=1.0, ge=0, le=10)
     min_tp_cost_multiple: float = Field(default=3.0, ge=0, le=20)
     require_probability_edge_timeframes: list[str] = Field(default_factory=lambda: ["1s"])
     funding_period_hours: float = Field(default=8.0, gt=0, le=24)

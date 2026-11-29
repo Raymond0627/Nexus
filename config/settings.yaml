@@ -67,7 +67,7 @@ bots:
 
 ev_gate:
   enabled: true
-  min_edge_multiple: 0.0
+  min_edge_multiple: 1.0
   min_tp_cost_multiple: 3.0
   require_probability_edge_timeframes:
     - 1s
