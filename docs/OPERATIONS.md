@@ -91,6 +91,7 @@ The API and dashboard bind to loopback only. Do not expose them to a network.
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/api/health
 Invoke-RestMethod http://127.0.0.1:8000/api/observation/status
+Invoke-RestMethod http://127.0.0.1:8000/api/streaming/status
 ```
 
 Check:
@@ -101,6 +102,7 @@ Check:
 - 1m candles fresh
 - model/prediction status
 - bot `last_scan_at` updating
+- streaming `/api/streaming/status`: connected, stale symbols, latency, recorder rows
 - no `api.err` tracebacks
 
 ### Dashboard
@@ -370,8 +372,22 @@ Fix:
 
 Restart the API and check `/api/health`.
 
-### `database is locked`
+### Streaming shows disconnected or stale
 
+Check:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/streaming/status
+Get-Content logs\api.err -Tail 100
+```
+
+- `futures_connected`/`spot_connected` show each websocket.
+- `stale_symbols` lists symbols with no recent messages.
+- The REST mark feed keeps the bots running if websockets drop.
+- The recorder writes after `streaming.flush_seconds`; `buffered` can be non-zero until then.
+- In this environment, futures `markPrice`/`aggTrade` streams have been unavailable; book/depth and spot `aggTrade` are recorded, with REST mark fallback.
+
+### `database is locked`
 Causes:
 
 - a long write transaction,

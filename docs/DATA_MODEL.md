@@ -18,6 +18,7 @@ data/
   bot_backtest.json              latest Bot Lab holdout replay
   observation_start.json         Phase 15 marker
   STOP_TRADING                   optional kill-switch file
+  parquet/streams/1s/            websocket 1s snapshots by symbol/date
 
 artifacts/
   models/*.joblib                trained model binaries
@@ -457,11 +458,24 @@ Most relationships are logical IDs rather than enforced foreign keys, except the
 ```text
 data/parquet/candles/<SYMBOL>/<timeframe>.parquet
 data/parquet/features/<SYMBOL>/<timeframe>.parquet
+data/parquet/streams/1s/<SYMBOL>/<YYYY-MM-DD>/<HHMMSS>-<id>.parquet
 ```
 
 Candle columns match the `Candle` model: open/close time, OHLC, volume, quote volume, trades, source.
 
 Feature Parquet files include the technical indicators and regimes from `compute_features`.
+
+Stream snapshot columns:
+
+```text
+timestamp, symbol, mark_price, index_price, funding_rate,
+bid, ask, bid_qty, ask_qty, spread_bps,
+depth_bid_5, depth_ask_5, depth_imbalance,
+buy_volume, sell_volume, trade_count, vwap,
+latency_ms, stale
+```
+
+The recorder writes zstd-compressed files, retains `streaming.retention_days`, and enforces `streaming.max_disk_gb`.
 
 ### File-write pattern
 

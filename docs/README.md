@@ -59,4 +59,5 @@ Binance / CoinGecko / RSS / Yahoo / on-chain
 | Prediction models | Legacy binary triple-barrier baseline + symmetric 3-class long/short/neutral model |
 | Bot accounts | Momentum Rules, Event & Sentiment, Ensemble ML |
 | Bot timeframes | `1s`, `1m`, `5m`, `15m`, `30m`, `1h` |
+| Streaming | Binance USD-M book/depth + spot trade-flow websockets, 1s Parquet snapshots |
 | Observation gate | Seven continuous paper days, Phase 15 |

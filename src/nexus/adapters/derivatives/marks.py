@@ -103,6 +103,33 @@ class FuturesMarkFeed:
                     history.append((now, quote.mark_price))
         return len(fresh)
 
+    def ingest_quote(
+        self,
+        *,
+        symbol: str,
+        mark_price: float,
+        index_price: float,
+        funding_rate: float,
+        next_funding_time: datetime | None,
+        updated_at: datetime | None = None,
+    ) -> None:
+        """Push a stream quote into the same in-memory cache used by REST."""
+        if mark_price <= 0:
+            return
+        stamp = updated_at or datetime.now(UTC)
+        quote = FuturesQuote(
+            symbol=symbol.upper(),
+            mark_price=float(mark_price),
+            index_price=float(index_price or mark_price),
+            funding_rate=float(funding_rate or 0.0),
+            next_funding_time=next_funding_time,
+            updated_at=stamp,
+        )
+        with self._lock:
+            self._quotes[quote.symbol] = quote
+            history = self._history.setdefault(quote.symbol, deque(maxlen=300))
+            history.append((stamp, quote.mark_price))
+
     def quote(self, symbol: str) -> FuturesQuote | None:
         with self._lock:
             return self._quotes.get(symbol.upper())

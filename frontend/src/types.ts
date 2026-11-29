@@ -820,3 +820,20 @@ export interface BotConfigResponse {
   message: string;
   bot: { key: string; name: string; timeframe: string; enabled: boolean };
 }
+
+export interface StreamingStatus {
+  enabled: boolean;
+  running: boolean;
+  connected: boolean;
+  connected_since?: string | null;
+  last_message_at?: string | null;
+  last_error?: string | null;
+  messages: number;
+  snapshots: number;
+  symbols: string[];
+  streams: string[];
+  stale_symbols: string[];
+  latency_ms: { p50: number | null; p95: number | null; p99: number | null; samples: number };
+  recorder: { rows: number; buffered: number; files: number; bytes: number; root: string } | null;
+  message?: string;
+}

@@ -74,6 +74,33 @@ ev_gate:
   funding_period_hours: 8
   max_stop_fraction_of_liquidation: 0.3
 
+streaming:
+  enabled: true
+  base_url: wss://fstream.binance.com/stream
+  spot_base_url: wss://stream.binance.com:9443/stream
+  spot_enabled: true
+  spot_streams:
+    - aggTrade
+  symbols:
+    - BTC/USDT
+    - ETH/USDT
+    - SOL/USDT
+    - BNB/USDT
+    - XRP/USDT
+  streams:
+    - markPrice@1s
+    - bookTicker
+    - aggTrade
+    - depth5@100ms
+  stale_after_seconds: 5
+  snapshot_seconds: 1
+  latency_window: 2000
+  recorder_enabled: true
+  recorder_dir: data/parquet/streams
+  flush_seconds: 60
+  retention_days: 14
+  max_disk_gb: 5
+
 providers:
   binance_base_url: https://api.binance.com
   coingecko_base_url: https://api.coingecko.com/api/v3

@@ -139,6 +139,30 @@ class EvGateConfig(BaseModel):
     max_stop_fraction_of_liquidation: float = Field(default=0.3, gt=0, le=1)
 
 
+class StreamingConfig(BaseModel):
+    """Binance USD-M websocket ingest and market recorder."""
+
+    enabled: bool = True
+    base_url: str = "wss://fstream.binance.com/stream"
+    spot_base_url: str = "wss://stream.binance.com:9443/stream"
+    spot_enabled: bool = True
+    spot_streams: list[str] = Field(default_factory=lambda: ["aggTrade"])
+    symbols: list[str] = Field(
+        default_factory=lambda: ["BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT"]
+    )
+    streams: list[str] = Field(
+        default_factory=lambda: ["markPrice@1s", "bookTicker", "aggTrade", "depth5@100ms"]
+    )
+    stale_after_seconds: float = Field(default=5.0, gt=0, le=120)
+    snapshot_seconds: float = Field(default=1.0, ge=0.5, le=10)
+    latency_window: int = Field(default=2000, ge=100, le=20000)
+    recorder_enabled: bool = True
+    recorder_dir: str = "data/parquet/streams"
+    flush_seconds: int = Field(default=60, ge=5, le=600)
+    retention_days: int = Field(default=14, ge=1, le=365)
+    max_disk_gb: float = Field(default=5.0, gt=0, le=500)
+
+
 class ProviderConfig(BaseModel):
     binance_base_url: str = "https://api.binance.com"
     coingecko_base_url: str = "https://api.coingecko.com/api/v3"
@@ -282,6 +306,7 @@ class Settings(BaseSettings):
     futures: FuturesConfig = Field(default_factory=FuturesConfig)
     bots: BotsConfig = Field(default_factory=BotsConfig)
     ev_gate: EvGateConfig = Field(default_factory=EvGateConfig)
+    streaming: StreamingConfig = Field(default_factory=StreamingConfig)
     providers: ProviderConfig = Field(default_factory=ProviderConfig)
     universe: UniverseConfig = Field(default_factory=UniverseConfig)
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)

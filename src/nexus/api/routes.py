@@ -114,6 +114,19 @@ def get_health(
     )
 
 
+@router.get("/streaming/status")
+def get_streaming_status(request: Request) -> dict:
+    streaming = getattr(request.app.state, "streaming", None)
+    if streaming is None:
+        return {
+            "enabled": False,
+            "running": False,
+            "connected": False,
+            "message": "Streaming ingest is disabled or not configured.",
+        }
+    return streaming.status()
+
+
 @router.get("/markets", response_model=MarketsResponse)
 def get_markets(
     request: Request,

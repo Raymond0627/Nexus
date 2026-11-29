@@ -53,6 +53,7 @@ All timestamps are UTC ISO-8601 strings unless the endpoint explicitly returns a
 | GET | `/health` | API, scheduler, database, data freshness, engine status |
 | GET | `/system/events?limit=50` | Recent `system_events` |
 | GET | `/observation/status` | Phase 15 start/remaining days/commit |
+| GET | `/streaming/status` | Websocket connection, staleness, latency, recorder health |
 
 ### 2.2 Markets and assets
 
@@ -315,8 +316,36 @@ The Bots tab uses this to populate the manual futures ticket via **Use top signa
 
 ---
 
-## 3. Polling guidance
+### 2.10 Streaming status
 
+`GET /api/streaming/status`
+
+```json
+{
+  "enabled": true,
+  "running": true,
+  "connected": true,
+  "futures_connected": true,
+  "spot_connected": true,
+  "messages": 55400,
+  "snapshots": 70,
+  "stale_symbols": [],
+  "latency_ms": { "p50": 557.5, "p95": 580.1, "p99": 610.4, "samples": 2000 },
+  "recorder": {
+    "rows": 365,
+    "buffered": 65,
+    "files": 5,
+    "bytes": 80301,
+    "root": ".../data/parquet/streams/1s"
+  }
+}
+```
+
+The response reports both futures and spot websocket connections. The local environment receives futures book/depth and spot `aggTrade`; futures mark/trade streams may be unavailable, so mark/index/funding use the REST feed fallback.
+
+---
+
+## 3. Polling guidance
 The built-in dashboard uses these intervals. External clients should respect them or use the documented TTLs.
 
 | Data | Interval |

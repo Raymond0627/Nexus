@@ -4,7 +4,7 @@
 **Mode:** paper only; live order placement is disabled  
 **Backend:** Python 3.12 · FastAPI · SQLAlchemy · SQLite (WAL) · pandas · XGBoost  
 **Frontend:** React 18 · Vite · TypeScript · Recharts · lightweight-charts  
-**Current release:** Phase B — fee-aware EV gate + bracket manager (see `git log -1`)
+**Current release:** Phase C — websocket ingest + 1s market recorder (see `git log -1`)
 
 ---
 
@@ -166,6 +166,8 @@ flowchart TB
 | Binance Spot REST | `adapters/exchanges/binance.py` | USDT pairs, tickers, 24h volume, klines | Universe refresh + explicit CLI download + 30s futures candle refresh | SQLite + Parquet |
 | Binance USD-M Futures | `adapters/derivatives/binance_futures.py` | Funding, mark price, open interest, long/short ratio, taker ratio | Every 15 min via scheduler; explicit CLI | SQLite |
 | Binance premiumIndex | `adapters/derivatives/marks.py` | 1-second mark/index/funding snapshots | 1s background thread | In-memory only; 1s chart seeds from spot 1s klines and merges live marks |
+| Binance USD-M websocket | `streaming/service.py` | `bookTicker`, `depth5@100ms`; `markPrice@1s`/`aggTrade` when available | Continuous, reconnect/backoff | 1s snapshots to Parquet |
+| Binance spot websocket | `streaming/service.py` | `aggTrade` trade-flow proxy | Continuous, reconnect/backoff | 1s snapshots to Parquet |
 | CoinGecko | `adapters/market/coingecko.py` | Coin list and crypto-native filtering | Universe refresh | SQLite + raw cache |
 | Free RSS | `adapters/news/rss.py` | Headlines, summaries, links | Every 15 min | SQLite |
 | Yahoo Finance | `adapters/macro/yahoo_finance.py` | DXY, S&P 500, US 10Y proxies | Every 60 min | SQLite |
@@ -217,6 +219,19 @@ Rules first, AI second. AI is optional, budgeted, and only applied to selected h
 - Stores `assets` rows with rank, liquidity status, and provider metadata.
 
 ---
+
+### 6.5 Streaming ingest and market recorder
+
+Phase C adds a continuous, thread-backed websocket service:
+
+- **Futures connection** (`wss://fstream.binance.com/stream`): `bookTicker`, `depth5@100ms`, plus `markPrice@1s`/`aggTrade` when the venue delivers them.
+- **Spot trade-flow connection** (`wss://stream.binance.com:9443/stream`): `aggTrade` as a liquid trade-flow proxy.
+- The service maintains per-symbol live state, detects stale symbols, reconnects with exponential backoff, and records one aggregated row per symbol per second to Parquet.
+- Mark/index/funding fall back to the REST mark feed, so the recorder still has a mark price even when the futures mark stream is unavailable in the local environment.
+- The recorder writes `data/parquet/streams/1s/<SYMBOL>/<DATE>/<HHMMSS>-<id>.parquet` with zstd compression, then prunes by retention days and disk cap.
+- Health is exposed at `/api/streaming/status`: connection flags, message/snapshot counts, stale symbols, latency p50/p95/p99, and recorder row/file/byte counts.
+
+This is the data foundation for order-book and trade-flow features and for deterministic replay.
 
 ## 7. Storage layer
 
@@ -625,7 +640,7 @@ FastAPI exposes JSON under `/api`. The app is synchronous SQLAlchemy inside Fast
 
 | Group | Examples | Purpose |
 |---|---|---|
-| Meta/health | `/meta`, `/health`, `/system/events` | Runtime status and event feed |
+| Meta/health | `/meta`, `/health`, `/system/events`, `/streaming/status` | Runtime status, event feed, websocket/recorder health |
 | Market | `/markets`, `/assets/candles`, `/assets/detail` | Spot market data and charts |
 | Intelligence | `/intelligence/technical`, `/intelligence/news`, `/intelligence/derivatives`, `/intelligence/onchain`, `/intelligence/macro` | Source dashboards |
 | Predictions | `/intelligence/predictions`, `/intelligence/directional` | Legacy binary + 3-class models |
@@ -871,6 +886,7 @@ See [OPERATIONS.md](OPERATIONS.md) for the full runbook.
 | Phase 15 | Requires seven continuous real days; every code release resets the observation clock. |
 | CORS | Direct cross-origin `PATCH` would need explicit CORS method inclusion; the bundled app uses the same-origin Vite proxy. |
 | SQLite contention | High-frequency 1s bots can create write contention; HTTP calls inside a bot transaction were removed for the tick path. |
+| Futures mark/trade streams | In this environment, Binance USD-M `markPrice`/`aggTrade` streams have not delivered messages; the service uses futures book/depth plus spot `aggTrade`, with REST mark/funding fallback. |
 
 ---
 
@@ -888,6 +904,7 @@ src/nexus/core/scheduler.py          APScheduler jobs
 src/nexus/core/observation.py        Phase 15 gate reader
 src/nexus/adapters/                  Provider clients
 src/nexus/ingestion/                 Universe/candles/news/derivatives/onchain/macro
+src/nexus/streaming/                 Websocket ingest + 1s Parquet market recorder
 src/nexus/intelligence/              Features, signals, futures signals
 src/nexus/quant/                     Datasets, labels, models, backtest
 src/nexus/execution/paper.py         Spot paper engine

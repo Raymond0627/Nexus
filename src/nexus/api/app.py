@@ -18,6 +18,7 @@ from nexus.core.safety import assert_paper_mode
 from nexus.core.scheduler import MarketScheduler
 from nexus.core.settings import Settings, get_settings
 from nexus.storage.db import Database
+from nexus.streaming.service import StreamingService
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +66,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             cache_thread.start()
         scheduler: MarketScheduler | None = None
+        streaming: StreamingService | None = None
         if futures_marks is not None and settings.app.environment != "test":
             futures_marks.start()
+        if settings.streaming.enabled and settings.app.environment != "test":
+            streaming = StreamingService(settings, feed=futures_marks)
+            streaming.start()
         if settings.analysis.scheduler_enabled:
             scheduler = MarketScheduler(settings, database, futures_marks=futures_marks)
             scheduler.start()
         app.state.scheduler = scheduler
+        app.state.streaming = streaming
         app.state.futures_marks = futures_marks
         logger.info(
             "%s starting (paper mode, %s)",
@@ -86,6 +92,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 cache_thread.join(timeout=2)
             if scheduler is not None:
                 scheduler.shutdown()
+            if streaming is not None:
+                streaming.stop()
             if futures_marks is not None:
                 futures_marks.stop()
                 futures_marks.close()
@@ -101,6 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.database = database
     app.state.scheduler = None
+    app.state.streaming = None
     app.state.futures_marks = futures_marks
 
     app.add_middleware(

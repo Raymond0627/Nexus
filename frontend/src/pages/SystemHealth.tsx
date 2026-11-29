@@ -1,10 +1,14 @@
 import { useApi } from "../hooks/useApi";
-import type { SystemHealth as Health } from "../types";
+import type { StreamingStatus, SystemHealth as Health } from "../types";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatTime, titleCase } from "../format";
 
 export function SystemHealth() {
   const { data, error, loading, reload } = useApi<Health>("/api/health");
+  const streaming = useApi<StreamingStatus>("/api/streaming/status", undefined, {
+    ttlMs: 2000,
+    refreshMs: 5000,
+  });
 
   if (loading && !data) return <div className="page-state">Checking system health…</div>;
   if (error || !data) {
@@ -34,6 +38,52 @@ export function SystemHealth() {
         <div className="stat-card"><span className="stat-label">News events</span><div className="stat-value">{data.news_events.toLocaleString()}</div></div>
         <div className="stat-card"><span className="stat-label">Last update</span><div className="stat-value small">{formatTime(data.last_update)}</div></div>
       </div>
+
+      <section className="card">
+        <div className="card-heading">
+          <div>
+            <div className="eyebrow">STREAMING</div>
+            <h2>Binance USD-M websocket feed</h2>
+          </div>
+          <div className="button-row">
+            <StatusBadge
+              label={streaming.data?.connected ? "Connected" : streaming.data?.enabled ? "Disconnected" : "Disabled"}
+              tone={streaming.data?.connected ? "green" : streaming.data?.enabled ? "amber" : "gray"}
+              dot
+            />
+            <span className="muted">{streaming.data?.messages?.toLocaleString() ?? 0} messages</span>
+          </div>
+        </div>
+        {streaming.data?.enabled ? (
+          <>
+            <div className="stat-grid">
+              <div className="stat-card"><span className="stat-label">Latency p50</span><div className="stat-value">{streaming.data.latency_ms.p50?.toFixed(0) ?? "—"} ms</div></div>
+              <div className="stat-card"><span className="stat-label">Latency p95</span><div className="stat-value">{streaming.data.latency_ms.p95?.toFixed(0) ?? "—"} ms</div></div>
+              <div className="stat-card"><span className="stat-label">Latency p99</span><div className="stat-value">{streaming.data.latency_ms.p99?.toFixed(0) ?? "—"} ms</div></div>
+              <div className="stat-card"><span className="stat-label">Recorded rows</span><div className="stat-value">{(streaming.data.recorder?.rows ?? 0).toLocaleString()}</div></div>
+            </div>
+            <ul className="provider-list">
+              <li>
+                <div>
+                  <strong>Symbols</strong>
+                  <div className="muted">{streaming.data.symbols.join(" · ")}</div>
+                </div>
+                <StatusBadge label={streaming.data.stale_symbols.length ? `${streaming.data.stale_symbols.length} stale` : "fresh"} tone={streaming.data.stale_symbols.length ? "amber" : "green"} />
+              </li>
+              <li>
+                <div>
+                  <strong>Recorder</strong>
+                  <div className="muted">
+                    {streaming.data.recorder?.files ?? 0} files · {((streaming.data.recorder?.bytes ?? 0) / 1024 / 1024).toFixed(1)} MB
+                  </div>
+                </div>
+                <span className="muted">{formatTime(streaming.data.last_message_at ?? null)}</span>
+              </li>
+            </ul>
+            {streaming.data.last_error ? <div className="notice error">{streaming.data.last_error}</div> : null}
+          </>
+        ) : <div className="empty-state">{streaming.data?.message ?? "Streaming ingest is disabled."}</div>}
+      </section>
 
       <div className="two-column">
         <section className="card">

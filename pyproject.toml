@@ -30,6 +30,7 @@ dependencies = [
     "xgboost>=2.0",
     "joblib>=1.4",
     "apscheduler>=3.10,<4",
+    "websockets>=15,<18",
 ]
 
 [project.optional-dependencies]
