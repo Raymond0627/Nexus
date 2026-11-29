@@ -7,6 +7,14 @@ portfolio-monitoring platform. Built from the NEXUS complete project blueprint
 **Paper trading only. Live order placement is disabled in configuration and
 enforced by the application. Nothing here is financial advice.**
 
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [API reference](docs/API.md)
+- [Data model](docs/DATA_MODEL.md)
+- [Operations runbook](docs/OPERATIONS.md)
+- [Documentation index](docs/README.md)
+
 ## Current build: Phase 0–14 (Phase 15 observation pending)
 
 | Phase | Status |
