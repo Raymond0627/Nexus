@@ -1030,6 +1030,22 @@ def get_bot_backtest(request: Request) -> dict:
     return {"available": True, **result}
 
 
+@router.get("/bots/trades")
+def get_bot_trades(
+    request: Request,
+    key: str | None = None,
+    symbol: str | None = None,
+    limit: int = 500,
+) -> dict:
+    return bot_engine.bot_trades(
+        get_settings_from_app(request),
+        request.app.state.database,
+        key=key,
+        symbol=symbol,
+        limit=limit,
+    )
+
+
 @router.get("/bots/{key}", response_model=BotSummary)
 def get_bot_detail(
     key: str,

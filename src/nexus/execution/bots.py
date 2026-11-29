@@ -405,8 +405,15 @@ def tick_scalper_signals(
     """1s tick-momentum entries for the high-frequency timeframe."""
     if feed is None:
         return []
+    allowed = (
+        {symbol.upper() for symbol in settings.futures.symbols}
+        if settings.futures.symbols
+        else {symbol.upper() for symbol in settings.streaming.symbols}
+    )
     signals: list[dict[str, Any]] = []
     for symbol, quote in feed.quotes().items():
+        if allowed and symbol.upper() not in allowed:
+            continue
         history = feed.history(symbol, 12)
         if len(history) < 5:
             continue
@@ -516,7 +523,9 @@ def _open_position(
         ),
     )
     minute_key = datetime.now(UTC).strftime("%Y%m%d%H%M")
-    should_log_ev = ev.accepted or not is_tick or account.last_ev_log_minute != minute_key
+    should_log_ev = (
+        account.last_ev_log_minute != minute_key if is_tick else True
+    )
     if should_log_ev:
         session.add(
             EvDecision(
@@ -539,7 +548,7 @@ def _open_position(
                 bracket_preset=preset,
             )
         )
-        if not ev.accepted and is_tick:
+        if is_tick:
             account.last_ev_log_minute = minute_key
     if not ev.accepted:
         return None
@@ -618,6 +627,10 @@ def _open_position(
         status="open",
         fees_paid=fee,
         entry_confidence=signal["confidence"],
+        ev_net_edge_pct=ev.net_edge_pct,
+        ev_cost_pct=ev.cost_pct,
+        ev_tp_cost_multiple=ev.tp_cost_multiple,
+        ev_reason=ev.reason,
         reason="; ".join(signal["reasons"]),
     )
     session.add(position)
@@ -681,6 +694,7 @@ def _close_position(
     position.status = "closed"
     position.exit_price = exit_price
     position.exit_time = datetime.now(UTC)
+    position.exit_reason = reason
     position.fees_paid += exit_fee
     position.realized_pnl = gross - position.fees_paid - position.funding_paid
     session.add(
@@ -979,6 +993,42 @@ def _bot_detail(
 ) -> dict[str, Any]:
     state = _account_state(session, settings, feed, account)
     stats = _trade_stats(session, account.id)
+    today_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_realized = session.scalar(
+        select(func.coalesce(func.sum(BotPosition.realized_pnl), 0.0)).where(
+            BotPosition.account_id == account.id,
+            BotPosition.status == "closed",
+            BotPosition.exit_time >= today_start,
+        )
+    )
+    today_trades = session.scalar(
+        select(func.count())
+        .select_from(BotPosition)
+        .where(
+            BotPosition.account_id == account.id,
+            BotPosition.status == "closed",
+            BotPosition.exit_time >= today_start,
+        )
+    )
+    ev_since = datetime.now(UTC) - timedelta(minutes=1)
+    ev_accepted = session.scalar(
+        select(func.count())
+        .select_from(EvDecision)
+        .where(
+            EvDecision.account_id == account.id,
+            EvDecision.accepted.is_(True),
+            EvDecision.created_at >= ev_since,
+        )
+    )
+    ev_rejected = session.scalar(
+        select(func.count())
+        .select_from(EvDecision)
+        .where(
+            EvDecision.account_id == account.id,
+            EvDecision.accepted.is_(False),
+            EvDecision.created_at >= ev_since,
+        )
+    )
     market_rows = queries.futures_market_rows(
         session,
         settings,
@@ -991,6 +1041,21 @@ def _bot_detail(
     )
     params = STRATEGIES[normalize_strategy_key(account.strategy)]
     is_tick = account.timeframe == "1s"
+    round_trip_cost_pct = (
+        settings.futures.taker_fee_pct * 2.0
+        + settings.futures.slippage_bps / 100.0 * 2.0
+    )
+    if is_tick:
+        stop_pct = 0.3
+        tp_pct = 0.5
+    else:
+        stop_pct = (params.min_stop_pct + params.max_stop_pct) / 2.0 * 100.0
+        tp_pct = stop_pct * params.tp_multiple
+    break_even_win_rate = (
+        (stop_pct + round_trip_cost_pct) / (tp_pct + stop_pct) * 100.0
+        if tp_pct + stop_pct > 0
+        else 0.0
+    )
     if is_tick:
         entry_rule = "1s tick momentum: enter with the last 5–12 mark move (≥0.02%)."
         stop_rule = "0.30% fixed stop"
@@ -1107,6 +1172,12 @@ def _bot_detail(
             else 0
         ),
         "max_drawdown_pct": max_drawdown,
+        "today_pnl": float(today_realized or 0.0),
+        "today_trades": int(today_trades or 0),
+        "average_fee": (account.fees_paid / stats["trades"]) if stats["trades"] else 0.0,
+        "break_even_win_rate": break_even_win_rate,
+        "ev_accepted": int(ev_accepted or 0),
+        "ev_rejected": int(ev_rejected or 0),
         **stats,
         "open_positions": [
             {
@@ -1131,7 +1202,12 @@ def _bot_detail(
                 "entry_time": position.entry_time.isoformat(),
                 "time_stop_at": position.time_stop_at.isoformat(),
                 "confidence": position.entry_confidence,
+                "exit_reason": position.exit_reason,
                 "funding_paid": position.funding_paid,
+                "ev_net_edge_pct": position.ev_net_edge_pct,
+                "ev_cost_pct": position.ev_cost_pct,
+                "ev_tp_cost_multiple": position.ev_tp_cost_multiple,
+                "ev_reason": position.ev_reason,
                 "reason": position.reason,
             }
             for position in state["positions"]
@@ -1173,6 +1249,65 @@ def bot_detail(
         if account is None:
             return None
         return _bot_detail(session, settings, feed, account)
+
+
+def bot_trades(
+    settings: Settings,
+    database: Database,
+    *,
+    key: str | None = None,
+    symbol: str | None = None,
+    limit: int = 500,
+) -> dict[str, Any]:
+    ensure_bots(settings, database)
+    conditions = [BotPosition.status == "closed"]
+    if key:
+        conditions.append(BotAccount.key == key)
+    if symbol:
+        conditions.append(BotPosition.symbol == symbol.upper())
+    limit = max(1, min(1000, int(limit)))
+    with database.session() as session:
+        rows = session.execute(
+            select(BotPosition, BotAccount)
+            .join(BotAccount, BotAccount.id == BotPosition.account_id)
+            .where(*conditions)
+            .order_by(BotPosition.exit_time.desc())
+            .limit(limit)
+        ).all()
+    trades = []
+    for position, account in rows:
+        pnl = float(position.realized_pnl)
+        trades.append(
+            {
+                "account_key": account.key,
+                "account_name": account.name,
+                "bracket_id": position.bracket_id,
+                "symbol": position.symbol,
+                "side": position.side,
+                "entry_time": position.entry_time.isoformat() if position.entry_time else None,
+                "exit_time": position.exit_time.isoformat() if position.exit_time else None,
+                "entry_price": position.entry_price,
+                "exit_price": position.exit_price,
+                "quantity": position.quantity,
+                "notional": position.notional,
+                "margin": position.margin,
+                "leverage": position.leverage,
+                "stop_price": position.stop_price,
+                "take_profit_price": position.take_profit_price,
+                "pnl": pnl,
+                "return_pct": (pnl / position.margin * 100.0) if position.margin > 0 else 0.0,
+                "fees": position.fees_paid,
+                "funding": position.funding_paid,
+                "exit_reason": position.exit_reason,
+                "confidence": position.entry_confidence,
+                "ev_net_edge_pct": position.ev_net_edge_pct,
+                "ev_cost_pct": position.ev_cost_pct,
+                "ev_tp_cost_multiple": position.ev_tp_cost_multiple,
+                "ev_reason": position.ev_reason,
+                "reason": position.reason,
+            }
+        )
+    return {"as_of": datetime.now(UTC).isoformat(), "count": len(trades), "trades": trades}
 
 
 def set_bot_enabled(

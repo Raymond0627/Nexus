@@ -5,6 +5,8 @@ import type {
   BotConfigResponse,
   BotSignalsResponse,
   BotSummary,
+  BotTrade,
+  BotTradesResponse,
   BotToggleResponse,
   BotsResponse,
   CandlesResponse,
@@ -17,8 +19,9 @@ import type {
   FuturesSignalsResponse,
   FuturesTick,
   FuturesTicksResponse,
+  StreamingStatus,
 } from "../types";
-import { FuturesChart, type ChartCandle } from "../components/FuturesChart";
+import { FuturesChart, type ChartBracket, type ChartMarker, type ChartCandle } from "../components/FuturesChart";
 import { StatusBadge, toneForBias } from "../components/StatusBadge";
 import {
   formatCompact,
@@ -39,7 +42,7 @@ const TIMEFRAMES = [
   { label: "4h", api: "4h", seconds: 14400 },
   { label: "1D", api: "1d", seconds: 86400 },
 ];
-const TAB_KEYS = ["positions", "orders", "history", "signals", "bots"] as const;
+const TAB_KEYS = ["positions", "orders", "history", "signals", "trades", "bots"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
 function money(value: number): string {
@@ -47,6 +50,10 @@ function money(value: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+function tradeKey(trade: BotTrade): string {
+  return trade.bracket_id || `${trade.account_key}-${trade.symbol}-${trade.exit_time ?? trade.entry_time}`;
 }
 
 function liquidationPrice(
@@ -156,11 +163,17 @@ export function FuturesPaper() {
     ttlMs: 2000,
     refreshMs: 5000,
   });
+  const streaming = useApi<StreamingStatus>("/api/streaming/status", undefined, {
+    ttlMs: 2000,
+    refreshMs: 5000,
+  });
   const risk = useApi<FuturesRiskResponse>("/api/futures/risk", undefined, {
     ttlMs: 2000,
     refreshMs: 4000,
   });
-  const [symbol, setSymbol] = useState("BTC/USDT");
+  const [symbol, setSymbol] = useState(
+    () => new URLSearchParams(window.location.search).get("symbol") ?? "BTC/USDT",
+  );
   const [intervalLabel, setIntervalLabel] = useState("1m");
   const [side, setSide] = useState<"long" | "short">("long");
   const [margin, setMargin] = useState("250");
@@ -177,6 +190,14 @@ export function FuturesPaper() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
+  const [tradeResultFilter, setTradeResultFilter] = useState<"all" | "win" | "loss">("all");
+  const [tradeBotFilter, setTradeBotFilter] = useState("all");
+  const botTrades = useApi<BotTradesResponse>(
+    "/api/bots/trades",
+    { symbol, limit: 500 },
+    { ttlMs: 3000, refreshMs: 10_000 },
+  );
 
   const interval = TIMEFRAMES.find((item) => item.label === intervalLabel) ?? TIMEFRAMES[1];
   const isOneSecond = intervalLabel === "1s";
@@ -219,6 +240,58 @@ export function FuturesPaper() {
   );
   const chartCount = isOneSecond ? ticks.data?.count ?? 0 : candles.data?.count ?? 0;
   const selectedCheck = checks.find((check) => check.key === "kill_switch");
+  const trades = botTrades.data?.trades ?? [];
+  const filteredTrades = useMemo(
+    () =>
+      trades.filter((trade) => {
+        if (tradeBotFilter !== "all" && trade.account_key !== tradeBotFilter) return false;
+        if (tradeResultFilter === "win" && trade.pnl <= 0) return false;
+        if (tradeResultFilter === "loss" && trade.pnl >= 0) return false;
+        return true;
+      }),
+    [trades, tradeBotFilter, tradeResultFilter],
+  );
+  const selectedTrade = trades.find((trade) => tradeKey(trade) === selectedTradeId) ?? null;
+  const chartMarkers = useMemo<ChartMarker[]>(() => {
+    const markers: ChartMarker[] = [];
+    for (const trade of trades) {
+      if (!trade.entry_time || !trade.exit_time) continue;
+      const isLong = trade.side === "long";
+      markers.push({
+        id: tradeKey(trade),
+        time: trade.entry_time,
+        position: isLong ? "belowBar" : "aboveBar",
+        color: isLong ? "#0ecb81" : "#f6465d",
+        shape: isLong ? "arrowUp" : "arrowDown",
+        text: isLong ? "L" : "S",
+      });
+      const win = trade.pnl >= 0;
+      const exitLabel = win ? "TP" : trade.exit_reason === "stop" ? "SL" : "X";
+      markers.push({
+        id: tradeKey(trade),
+        time: trade.exit_time,
+        position: isLong ? "aboveBar" : "belowBar",
+        color: win ? "#0ecb81" : "#f6465d",
+        shape: "circle",
+        text: exitLabel,
+      });
+    }
+    return markers;
+  }, [trades]);
+  const chartBrackets = useMemo<ChartBracket[]>(() => {
+    const lines: ChartBracket[] = [];
+    for (const bot of bots.data?.bots ?? []) {
+      for (const position of bot.open_positions) {
+        if (position.symbol !== symbol) continue;
+        lines.push(
+          { id: `${position.bracket_id}-entry`, price: position.entry_price, color: "#f0b90b", title: `E ${bot.key}` },
+          { id: `${position.bracket_id}-stop`, price: position.stop_price, color: "#f6465d", title: `SL ${bot.key}` },
+          { id: `${position.bracket_id}-tp`, price: position.take_profit_price, color: "#0ecb81", title: `TP ${bot.key}` },
+        );
+      }
+    }
+    return lines;
+  }, [bots.data, symbol]);
 
   async function refreshAll() {
     await Promise.all([
@@ -226,6 +299,8 @@ export function FuturesPaper() {
       market.reload(),
       signals.reload(),
       bots.reload(),
+      botTrades.reload(),
+      streaming.reload(),
       risk.reload(),
       orderBook.reload(),
       isOneSecond ? ticks.reload() : candles.reload(),
@@ -286,6 +361,62 @@ export function FuturesPaper() {
         take_profit_price: row.take_profit_price,
       }),
     );
+  }
+
+  function exportTradesCsv() {
+    const columns = [
+      "exit_time",
+      "bot",
+      "symbol",
+      "side",
+      "entry_price",
+      "exit_price",
+      "margin",
+      "leverage",
+      "pnl",
+      "return_pct",
+      "fees",
+      "funding",
+      "exit_reason",
+      "ev_net_edge_pct",
+      "ev_cost_pct",
+      "ev_tp_cost_multiple",
+      "bracket_id",
+    ];
+    const escape = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      columns.join(","),
+      ...filteredTrades.map((trade) =>
+        [
+          trade.exit_time,
+          trade.account_name,
+          trade.symbol,
+          trade.side,
+          trade.entry_price,
+          trade.exit_price,
+          trade.margin,
+          trade.leverage,
+          trade.pnl,
+          trade.return_pct,
+          trade.fees,
+          trade.funding,
+          trade.exit_reason,
+          trade.ev_net_edge_pct,
+          trade.ev_cost_pct,
+          trade.ev_tp_cost_multiple,
+          trade.bracket_id,
+        ]
+          .map(escape)
+          .join(","),
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `nexus-bot-trades-${symbol.replace("/", "-")}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   async function toggleBot(bot: BotSummary) {
@@ -383,6 +514,23 @@ export function FuturesPaper() {
             tone={selectedCheck?.status === "blocked" ? "red" : "green"}
             dot
           />
+          <StatusBadge
+            label={
+              streaming.data?.stale_symbols.length
+                ? "Stream stale"
+                : streaming.data?.connected
+                  ? "Stream live"
+                  : "REST fallback"
+            }
+            tone={
+              streaming.data?.stale_symbols.length
+                ? "amber"
+                : streaming.data?.connected
+                  ? "green"
+                  : "gray"
+            }
+            dot
+          />
           <button className="button secondary" onClick={() => void refreshAll()}>Refresh</button>
         </div>
       </div>
@@ -456,6 +604,12 @@ export function FuturesPaper() {
             livePrice={mark || null}
             intervalSeconds={interval.seconds}
             symbol={symbol}
+            markers={chartMarkers}
+            brackets={chartBrackets}
+            onMarkerClick={(id) => {
+              setSelectedTradeId(id);
+              setActiveTab("trades");
+            }}
           />
           {candles.error && !isOneSecond ? <div className="notice error chart-error">{candles.error}</div> : null}
           {ticks.error && isOneSecond ? <div className="notice error chart-error">{ticks.error}</div> : null}
@@ -607,6 +761,7 @@ export function FuturesPaper() {
             ["orders", `Open orders (${pending.length})`],
             ["history", `Order history (${recent.length})`],
             ["signals", `Signals (${tradeableSignals.length})`],
+            ["trades", `Trades (${trades.length})`],
             ["bots", `Bots (${bots.data?.bots.length ?? 3})`],
           ].map(([key, label]) => (
             <button
@@ -755,8 +910,118 @@ export function FuturesPaper() {
           </div>
         ) : null}
 
+        {activeTab === "trades" ? (
+          <div className="futures-trades-panel">
+            <div className="futures-trades-toolbar">
+              <select value={tradeBotFilter} onChange={(event) => setTradeBotFilter(event.target.value)}>
+                <option value="all">All bots</option>
+                {(bots.data?.bots ?? []).map((bot) => (
+                  <option key={bot.key} value={bot.key}>{bot.name}</option>
+                ))}
+              </select>
+              {(["all", "win", "loss"] as const).map((value) => (
+                <button
+                  key={value}
+                  className={`button ${tradeResultFilter === value ? "active-filter" : "secondary"}`}
+                  onClick={() => setTradeResultFilter(value)}
+                >
+                  {titleCase(value)}
+                </button>
+              ))}
+              <button className="button secondary" onClick={exportTradesCsv} disabled={!filteredTrades.length}>
+                Export CSV
+              </button>
+            </div>
+
+            {selectedTrade ? (
+              <div className="trade-detail-card">
+                <div className="trade-detail-head">
+                  <div>
+                    <strong>{selectedTrade.account_name} · {selectedTrade.symbol}</strong>
+                    <div className="muted table-note">
+                      {titleCase(selectedTrade.side)} · {formatTime(selectedTrade.entry_time)} →{" "}
+                      {formatTime(selectedTrade.exit_time)}
+                    </div>
+                  </div>
+                  <button className="button secondary" onClick={() => setSelectedTradeId(null)}>Close</button>
+                </div>
+                <div className="trade-detail-grid">
+                  <span>Entry</span><strong>{formatPrice(selectedTrade.entry_price)}</strong>
+                  <span>Exit</span><strong>{formatPrice(selectedTrade.exit_price)}</strong>
+                  <span>Size</span><strong>{selectedTrade.quantity.toFixed(4)}</strong>
+                  <span>Margin</span><strong>{money(selectedTrade.margin)}</strong>
+                  <span>Leverage</span><strong>{selectedTrade.leverage}x</strong>
+                  <span>Stop / TP</span><strong>{formatPrice(selectedTrade.stop_price)} / {formatPrice(selectedTrade.take_profit_price)}</strong>
+                  <span>Fees / funding</span><strong>{money(selectedTrade.fees)} / {money(selectedTrade.funding)}</strong>
+                  <span>P&L</span><strong className={selectedTrade.pnl >= 0 ? "positive" : "negative"}>{money(selectedTrade.pnl)}</strong>
+                  <span>Return</span><strong className={selectedTrade.return_pct >= 0 ? "positive" : "negative"}>{formatPercent(selectedTrade.return_pct, 2)}</strong>
+                  <span>Exit reason</span><strong>{titleCase(selectedTrade.exit_reason)}</strong>
+                  <span>EV net edge</span><strong>{selectedTrade.ev_net_edge_pct.toFixed(3)}%</strong>
+                  <span>EV cost</span><strong>{selectedTrade.ev_cost_pct.toFixed(3)}%</strong>
+                  <span>TP / cost</span><strong>{selectedTrade.ev_tp_cost_multiple.toFixed(2)}x</strong>
+                  <span>Confidence</span><strong>{formatPercent(selectedTrade.confidence * 100, 1)}</strong>
+                  <span>Bracket</span><strong className="mono">{selectedTrade.bracket_id || "legacy"}</strong>
+                </div>
+                <p className="muted table-note">{selectedTrade.reason}</p>
+                {selectedTrade.ev_reason ? <p className="muted table-note">EV: {selectedTrade.ev_reason}</p> : null}
+              </div>
+            ) : null}
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Exit time</th><th>Bot</th><th>Asset</th><th>Side</th><th>Entry</th><th>Exit</th>
+                    <th>P&L</th><th>Return</th><th>Fees</th><th>Exit reason</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTrades.map((trade) => {
+                    const key = tradeKey(trade);
+                    return (
+                      <tr key={key} className="clickable-row" onClick={() => setSelectedTradeId(key)}>
+                        <td>{formatTime(trade.exit_time)}</td>
+                        <td>{trade.account_name}</td>
+                        <td><strong>{trade.symbol}</strong></td>
+                        <td><StatusBadge label={titleCase(trade.side)} tone={toneForBias(trade.side)} /></td>
+                        <td className="numeric">{formatPrice(trade.entry_price)}</td>
+                        <td className="numeric">{formatPrice(trade.exit_price)}</td>
+                        <td className={`numeric ${trade.pnl >= 0 ? "positive" : "negative"}`}>{money(trade.pnl)}</td>
+                        <td className={`numeric ${trade.return_pct >= 0 ? "positive" : "negative"}`}>{formatPercent(trade.return_pct, 2)}</td>
+                        <td className="numeric">{money(trade.fees)}</td>
+                        <td>{titleCase(trade.exit_reason)}</td>
+                        <td><button className="button secondary" onClick={(event) => { event.stopPropagation(); setSelectedTradeId(key); }}>View</button></td>
+                      </tr>
+                    );
+                  })}
+                  {filteredTrades.length === 0 ? (
+                    <tr><td colSpan={11}><div className="empty-state">No closed bot trades for {symbol}.</div></td></tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
         {activeTab === "bots" ? (
           <div className="futures-bots">
+            <div className="futures-telemetry">
+              {(bots.data?.bots ?? []).map((bot) => (
+                <div key={bot.key}>
+                  <strong>{bot.name}</strong>
+                  <span>Today <b className={bot.today_pnl >= 0 ? "positive" : "negative"}>{money(bot.today_pnl)}</b></span>
+                  <span>Win <b>{formatPercent(bot.win_rate, 1)}</b> / BE <b>{formatPercent(bot.break_even_win_rate, 1)}</b></span>
+                  <span>PF <b>{bot.profit_factor ? formatScore(bot.profit_factor) : "—"}</b></span>
+                  <span>Fee/trade <b>{money(bot.average_fee)}</b></span>
+                  <span>EV rejects <b className="negative">{bot.ev_rejected}</b></span>
+                </div>
+              ))}
+              <div className="muted">
+                Stream p95 {streaming.data?.latency_ms.p95?.toFixed(0) ?? "—"} ms ·{" "}
+                {streaming.data?.stale_symbols.length ? `${streaming.data.stale_symbols.length} stale` : "fresh"} ·{" "}
+                {streaming.data?.recorder?.rows.toLocaleString() ?? 0} recorded rows
+              </div>
+            </div>
             {(bots.data?.bots ?? []).map((bot) => (
               <div className={`futures-bot ${bot.enabled ? "running" : ""}`} key={bot.key}>
                 <div className="futures-bot-head">

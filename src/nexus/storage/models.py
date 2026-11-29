@@ -548,11 +548,16 @@ class BotPosition(Base):
     status: Mapped[str] = mapped_column(String(16), default="open", index=True)
     exit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     exit_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exit_reason: Mapped[str] = mapped_column(String(32), default="")
     last_funding_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     realized_pnl: Mapped[float] = mapped_column(Float, default=0.0)
     fees_paid: Mapped[float] = mapped_column(Float, default=0.0)
     funding_paid: Mapped[float] = mapped_column(Float, default=0.0)
     entry_confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    ev_net_edge_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    ev_cost_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    ev_tp_cost_multiple: Mapped[float] = mapped_column(Float, default=0.0)
+    ev_reason: Mapped[str] = mapped_column(String(300), default="")
     reason: Mapped[str] = mapped_column(String(300), default="")
 
 

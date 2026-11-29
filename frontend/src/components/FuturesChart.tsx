@@ -4,10 +4,16 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineStyle,
   createChart,
+  createSeriesMarkers,
   type CandlestickData,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+  type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
 
@@ -20,24 +26,66 @@ export interface ChartCandle {
   volume: number;
 }
 
+export interface ChartMarker {
+  id: string;
+  time: string;
+  position: "aboveBar" | "belowBar";
+  color: string;
+  shape: "arrowUp" | "arrowDown" | "circle";
+  text: string;
+}
+
+export interface ChartBracket {
+  id: string;
+  price: number;
+  color: string;
+  title: string;
+}
+
 interface Props {
   candles: ChartCandle[];
   livePrice: number | null;
   intervalSeconds: number;
   symbol: string;
+  markers?: ChartMarker[];
+  brackets?: ChartBracket[];
+  onMarkerClick?: (id: string) => void;
 }
 
 function toSeconds(value: string): number {
   return Math.floor(new Date(value).getTime() / 1000);
 }
 
-export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Props) {
+export function FuturesChart({
+  candles,
+  livePrice,
+  intervalSeconds,
+  symbol,
+  markers = [],
+  brackets = [],
+  onMarkerClick,
+}: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volumeRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const priceLinesRef = useRef<IPriceLine[]>([]);
+  const markersRef = useRef<ChartMarker[]>(markers);
+  const onMarkerClickRef = useRef(onMarkerClick);
+  const intervalRef = useRef(intervalSeconds);
   const loadedKey = useRef("");
   const liveCandle = useRef<CandlestickData<UTCTimestamp> | null>(null);
+
+  useEffect(() => {
+    markersRef.current = markers;
+  }, [markers]);
+  useEffect(() => {
+    onMarkerClickRef.current = onMarkerClick;
+  }, [onMarkerClick]);
+  useEffect(() => {
+    intervalRef.current = intervalSeconds;
+  }, [intervalSeconds]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -81,6 +129,19 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
     volumeSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.82, bottom: 0 },
     });
+    const markersApi = createSeriesMarkers(candleSeries, []);
+    markersApiRef.current = markersApi;
+    chart.subscribeClick((param) => {
+      if (!param.time) return;
+      const seconds = Number(param.time);
+      const tolerance = Math.max(1, intervalRef.current);
+      const match = markersRef.current.find(
+        (marker) => Math.abs(toSeconds(marker.time) - seconds) <= tolerance,
+      );
+      if (match && onMarkerClickRef.current) {
+        onMarkerClickRef.current(match.id);
+      }
+    });
     chartRef.current = chart;
     candleRef.current = candleSeries;
     volumeRef.current = volumeSeries;
@@ -89,6 +150,8 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
       chartRef.current = null;
       candleRef.current = null;
       volumeRef.current = null;
+      markersApiRef.current = null;
+      priceLinesRef.current = [];
     };
   }, []);
 
@@ -118,6 +181,41 @@ export function FuturesChart({ candles, livePrice, intervalSeconds, symbol }: Pr
       chart.timeScale().fitContent();
     }
   }, [candles, symbol, intervalSeconds]);
+
+  useEffect(() => {
+    const markersApi = markersApiRef.current;
+    if (!markersApi || candles.length === 0) return;
+    const first = toSeconds(candles[0].time);
+    const last = toSeconds(candles[candles.length - 1].time);
+    const seriesMarkers: SeriesMarker<Time>[] = markers
+      .map((marker) => ({
+        time: toSeconds(marker.time) as Time,
+        position: marker.position,
+        color: marker.color,
+        shape: marker.shape,
+        text: marker.text,
+      }))
+      .filter((marker) => Number(marker.time) >= first && Number(marker.time) <= last);
+    markersApi.setMarkers(seriesMarkers);
+  }, [markers, candles]);
+
+  useEffect(() => {
+    const candleSeries = candleRef.current;
+    if (!candleSeries) return;
+    for (const line of priceLinesRef.current) {
+      candleSeries.removePriceLine(line);
+    }
+    priceLinesRef.current = brackets.map((bracket) =>
+      candleSeries.createPriceLine({
+        price: bracket.price,
+        color: bracket.color,
+        lineWidth: 2,
+        lineStyle: bracket.title.startsWith("SL") ? LineStyle.Dashed : LineStyle.Dotted,
+        axisLabelVisible: true,
+        title: bracket.title,
+      }),
+    );
+  }, [brackets]);
 
   useEffect(() => {
     const candleSeries = candleRef.current;

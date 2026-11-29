@@ -684,7 +684,12 @@ class BotPositionRow(BaseModel):
     entry_time: str
     time_stop_at: str
     confidence: float
+    exit_reason: str = ""
     funding_paid: float = 0.0
+    ev_net_edge_pct: float = 0.0
+    ev_cost_pct: float = 0.0
+    ev_tp_cost_multiple: float = 0.0
+    ev_reason: str = ""
     reason: str
 
 
@@ -727,6 +732,12 @@ class BotSummary(BaseModel):
     profit_factor: float | None = None
     average_win: float
     average_loss: float
+    today_pnl: float = 0.0
+    today_trades: int = 0
+    average_fee: float = 0.0
+    break_even_win_rate: float = 0.0
+    ev_accepted: int = 0
+    ev_rejected: int = 0
     open_positions: list[BotPositionRow]
     decisions: list[BotDecisionRow]
     equity_curve: list[dict]

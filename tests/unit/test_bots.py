@@ -232,6 +232,7 @@ def test_open_position_applies_ev_gate_and_bracket(test_settings) -> None:
             accepted = _open_position(
                 session, test_settings, None, account, signal("BTC/USDT", 0.9)
             )
+            account.last_ev_log_minute = ""
             rejected = _open_position(
                 session, test_settings, None, account, signal("ETH/USDT", 0.5)
             )

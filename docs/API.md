@@ -213,6 +213,7 @@ Rules:
 |---|---|---|
 | GET | `/bots` | All bot accounts with metrics, plan, open positions, decisions, equity curve |
 | GET | `/bots/backtest` | Latest holdout replay |
+| GET | `/bots/trades?symbol=&key=&limit=` | Closed bot trades for chart markers/trade log |
 | GET | `/bots/{key}` | One bot detail |
 | GET | `/bots/{key}/signals?limit=3` | Current qualifying signals with ticket-ready sizing |
 | PATCH | `/bots/{key}/config` | Change bot timeframe |

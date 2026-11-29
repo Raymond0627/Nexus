@@ -4,7 +4,7 @@
 **Mode:** paper only; live order placement is disabled  
 **Backend:** Python 3.12 · FastAPI · SQLAlchemy · SQLite (WAL) · pandas · XGBoost  
 **Frontend:** React 18 · Vite · TypeScript · Recharts · lightweight-charts  
-**Current release:** Phase C — websocket ingest + 1s market recorder (see `git log -1`)
+**Current release:** Phase D — chart markers, bracket lines, trade log, EV telemetry (see `git log -1`)
 
 ---
 
@@ -702,7 +702,10 @@ See [API.md](API.md) for the full endpoint catalog and examples.
 - **Right:** trade ticket (long/short, margin, leverage, stop, TP, auto-paper, queue/quick).
 - **Bottom tabs:** Positions, Open orders, Order history, Signals, Bots.
 - **Bots tab:** each bot card has timeframe selector, plan, metrics, open positions with stop/TP, Start/Stop, and “Use top signal”.
-- **Deep link:** `/futures?tab=bots` opens the Bots tab directly.
+- **Trades tab:** reverse-chronological closed bot trades, bot/result filters, CSV export, and a trade card with entry/exit, size, margin, leverage, fees, funding, P&L, EV numbers, and bracket ID.
+- **Chart overlays:** bot entry/exit markers, clickable to open the trade card, plus live bracket lines for open positions of the selected symbol.
+- **Bot telemetry:** today's P&L, rolling win rate vs break-even win rate, profit factor, average fee, EV rejection count, streaming latency, and recorder health.
+- **Deep link:** `/futures?tab=bots` opens the Bots tab directly; `?symbol=BTC/USDT` selects a market.
 
 ### 13.4 Data refresh behavior
 

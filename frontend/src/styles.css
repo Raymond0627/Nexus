@@ -3225,3 +3225,106 @@ tbody tr:hover {
   color: var(--ink-soft);
   font-weight: 500;
 }
+
+/* Phase D: trade log, chart trade card, bot telemetry */
+.futures-telemetry {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.futures-telemetry > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.futures-telemetry strong {
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.futures-telemetry b {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.futures-trades-panel {
+  padding: 10px;
+}
+
+.futures-trades-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+
+.futures-trades-toolbar select {
+  padding: 6px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.trade-detail-card {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.trade-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.trade-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 12px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.trade-detail-grid span {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 9px;
+}
+
+.trade-detail-grid strong {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9.5px;
+}
+
+@media (max-width: 1100px) {
+  .futures-telemetry {
+    grid-template-columns: 1fr 1fr;
+  }
+  .trade-detail-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

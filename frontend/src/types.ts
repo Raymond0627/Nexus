@@ -722,6 +722,12 @@ export interface BotSummary {
   profit_factor: number | null;
   average_win: number;
   average_loss: number;
+  today_pnl: number;
+  today_trades: number;
+  average_fee: number;
+  break_even_win_rate: number;
+  ev_accepted: number;
+  ev_rejected: number;
   open_positions: BotPosition[];
   decisions: BotDecision[];
   equity_curve: Array<{ time: string; equity: number; drawdown: number }>;
@@ -836,4 +842,39 @@ export interface StreamingStatus {
   latency_ms: { p50: number | null; p95: number | null; p99: number | null; samples: number };
   recorder: { rows: number; buffered: number; files: number; bytes: number; root: string } | null;
   message?: string;
+}
+
+export interface BotTrade {
+  account_key: string;
+  account_name: string;
+  bracket_id: string;
+  symbol: string;
+  side: string;
+  entry_time: string | null;
+  exit_time: string | null;
+  entry_price: number;
+  exit_price: number | null;
+  quantity: number;
+  notional: number;
+  margin: number;
+  leverage: number;
+  stop_price: number;
+  take_profit_price: number;
+  pnl: number;
+  return_pct: number;
+  fees: number;
+  funding: number;
+  exit_reason: string;
+  confidence: number;
+  ev_net_edge_pct: number;
+  ev_cost_pct: number;
+  ev_tp_cost_multiple: number;
+  ev_reason: string;
+  reason: string;
+}
+
+export interface BotTradesResponse {
+  as_of: string;
+  count: number;
+  trades: BotTrade[];
 }
