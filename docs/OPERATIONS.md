@@ -219,14 +219,15 @@ Allowed: `1s`, `1m`, `5m`, `15m`, `30m`, `1h`.
 
 The `1s` timeframe is a tick-momentum demo:
 
-- 30-second maximum hold
-- 0.15% stop and 0.15% take-profit
+- `scalp_05` bracket: 0.5% take-profit / 0.3% stop
+- 5-minute maximum hold
 - 0.05% risk per trade
 - max 3 positions
 - one new position per second
 - scans every second
+- fee-aware EV gate enforced (TP/cost multiple + positive net edge)
 
-It is expected to be noisy and can be negative after fees. Use it for observation, not as the primary edge.
+It is expected to be noisy. The EV gate is designed to reject targets that cannot cover fees and slippage; if no high-quality tick setup passes, the bot correctly stays idle. Use it for observation, not as the primary edge.
 
 ### Bot scheduler behavior
 

@@ -512,6 +512,7 @@ class BotAccount(Base):
     day_date: Mapped[str] = mapped_column(String(10), default="")
     day_start_equity: Mapped[float] = mapped_column(Float, default=0.0)
     last_entry_minute: Mapped[str] = mapped_column(String(12), default="")
+    last_ev_log_minute: Mapped[str] = mapped_column(String(12), default="")
     last_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_signal_count: Mapped[int] = mapped_column(Integer, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
@@ -529,6 +530,7 @@ class BotPosition(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     account_id: Mapped[int] = mapped_column(Integer, index=True)
+    bracket_id: Mapped[str] = mapped_column(String(64), default="")
     symbol: Mapped[str] = mapped_column(String(32), index=True)
     side: Mapped[str] = mapped_column(String(8), default="long")
     quantity: Mapped[float] = mapped_column(Float)
@@ -581,6 +583,33 @@ class BotDecision(Base):
     confidence: Mapped[float] = mapped_column(Float, default=0.0)
     reason: Mapped[str] = mapped_column(String(300), default="")
     sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class EvDecision(Base):
+    __tablename__ = "ev_decisions"
+    __table_args__ = (Index("ix_ev_decisions_account_time", "account_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    symbol: Mapped[str] = mapped_column(String(32), default="")
+    timeframe: Mapped[str] = mapped_column(String(8), default="")
+    strategy: Mapped[str] = mapped_column(String(32), default="")
+    side: Mapped[str] = mapped_column(String(8), default="")
+    p_win: Mapped[float] = mapped_column(Float, default=0.0)
+    tp_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    stop_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    hold_minutes: Mapped[float] = mapped_column(Float, default=0.0)
+    expected_gross_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    net_edge_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    min_required_edge_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    tp_cost_multiple: Mapped[float] = mapped_column(Float, default=0.0)
+    accepted: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    bracket_preset: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )

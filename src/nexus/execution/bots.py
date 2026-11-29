@@ -15,13 +15,19 @@ from sqlalchemy.orm import Session
 from nexus.adapters.derivatives.marks import FuturesMarkFeed
 from nexus.api import queries
 from nexus.core.settings import Settings
+from nexus.execution.brackets import (
+    BracketError,
+    break_even_price,
+    resolve_bracket,
+    unlock_break_even,
+    validate_liquidation_guard,
+)
+from nexus.execution.ev_gate import evaluate_ev
 from nexus.execution.futures_paper import _liquidation_price
 from nexus.execution.strategies import (
     BOT_TIMEFRAMES,
     STRATEGIES,
-    TICK_HOLD_SECONDS,
     TICK_MAX_POSITIONS,
-    TICK_STOP_PCT,
     TIMEFRAME_HOLD_MINUTES,
     evaluate_strategy,
     normalize_strategy_key,
@@ -35,6 +41,7 @@ from nexus.storage.models import (
     BotPosition,
     BotSnapshot,
     DirectionalModelRun,
+    EvDecision,
     NewsEvent,
     NewsEventAsset,
     OnchainMetric,
@@ -331,6 +338,9 @@ def _signal_for(
         return None
     side = evaluated["side"]
     score = evaluated["score"]
+    p_win = p_long if side == "long" else p_short
+    if p_win <= 0:
+        p_win = 0.5
     if onchain < -0.5 and side == "long":
         return None
     if onchain > 0.5 and side == "short":
@@ -350,6 +360,8 @@ def _signal_for(
         "side": side,
         "score": score,
         "confidence": abs(score),
+        "p_win": p_win,
+        "bracket_preset": "volatility_scaled",
         "price": row.get("price"),
         "technical": technical,
         "news": news,
@@ -360,6 +372,7 @@ def _signal_for(
         "breadth": breadth,
         "directional": directional,
         "stop_distance": stop_distance,
+        "atr_pct": float(atr_pct),
         "reasons": [
             f"technical {technical:+.2f}",
             f"news {news:+.2f}",
@@ -421,7 +434,9 @@ def tick_scalper_signals(
                 "macro": 0.0,
                 "breadth": 0.0,
                 "directional": None,
-                "stop_distance": TICK_STOP_PCT,
+                "stop_distance": 0.003,
+                "p_win": min(0.9, 0.5 + 0.25 * abs(technical)),
+                "bracket_preset": "scalp_05",
                 "reasons": [f"tick momentum {change * 100:+.3f}% over {len(prices)} marks"],
             }
         )
@@ -451,11 +466,90 @@ def _open_position(
         if signal["side"] == "short" and imbalance > 0.35:
             return None
     signal["orderbook_imbalance"] = imbalance
+    strategy = STRATEGIES.get(normalize_strategy_key(account.strategy))
+    tp_multiple = strategy.tp_multiple if strategy else 1.0
+    base_time_stop = strategy.time_stop_minutes if strategy else settings.bots.time_stop_minutes
+    preset = str(signal.get("bracket_preset", "volatility_scaled"))
+    hold_seconds = (
+        300
+        if preset == "scalp_05"
+        else 120
+        if preset == "scalp_03"
+        else TIMEFRAME_HOLD_MINUTES.get(account.timeframe, base_time_stop) * 60
+    )
+    try:
+        provisional = resolve_bracket(
+            side=signal["side"],
+            entry_price=price,
+            preset=preset,
+            atr_pct=float(signal.get("atr_pct", 0.0025)) * 100.0,
+            tp_multiple=tp_multiple,
+            stop_atr_multiple=strategy.stop_atr_multiple if strategy else 8.0,
+            min_stop_pct=(strategy.min_stop_pct * 100.0) if strategy else 2.0,
+            max_stop_pct=(strategy.max_stop_pct * 100.0) if strategy else 3.0,
+            max_hold_seconds=hold_seconds,
+        )
+    except BracketError as exc:
+        session.add(
+            BotDecision(
+                account_id=account.id,
+                symbol=signal["symbol"],
+                action="bracket_reject",
+                confidence=signal["confidence"],
+                reason=str(exc)[:300],
+            )
+        )
+        return None
+
+    ev = evaluate_ev(
+        p_win=float(signal.get("p_win", 0.5)),
+        tp_pct=provisional.tp_pct,
+        stop_pct=provisional.stop_pct,
+        hold_minutes=provisional.max_hold_seconds / 60.0,
+        config=settings.ev_gate,
+        entry_fee_pct=settings.futures.taker_fee_pct,
+        exit_fee_pct=settings.futures.taker_fee_pct,
+        slippage_bps=settings.futures.slippage_bps,
+        funding_rate_pct=(quote.funding_rate * 100.0) if quote is not None else 0.0,
+        require_probability_edge=(
+            account.timeframe in settings.ev_gate.require_probability_edge_timeframes
+        ),
+    )
+    minute_key = datetime.now(UTC).strftime("%Y%m%d%H%M")
+    should_log_ev = ev.accepted or not is_tick or account.last_ev_log_minute != minute_key
+    if should_log_ev:
+        session.add(
+            EvDecision(
+                account_id=account.id,
+                symbol=signal["symbol"],
+                timeframe=account.timeframe,
+                strategy=account.strategy,
+                side=signal["side"],
+                p_win=ev.p_win,
+                tp_pct=ev.tp_pct,
+                stop_pct=ev.stop_pct,
+                hold_minutes=ev.hold_minutes,
+                expected_gross_pct=ev.expected_gross_pct,
+                cost_pct=ev.cost_pct,
+                net_edge_pct=ev.net_edge_pct,
+                min_required_edge_pct=ev.min_required_edge_pct,
+                tp_cost_multiple=ev.tp_cost_multiple,
+                accepted=ev.accepted,
+                reason=ev.reason,
+                bracket_preset=preset,
+            )
+        )
+        if not ev.accepted and is_tick:
+            account.last_ev_log_minute = minute_key
+    if not ev.accepted:
+        return None
+
     equity = float(state["equity"])
     risk_pct = 0.05 if is_tick else settings.bots.risk_per_trade_pct
     risk_budget = equity * risk_pct / 100
+    stop_fraction = max(0.0001, provisional.stop_pct / 100.0)
     notional = min(
-        risk_budget / signal["stop_distance"],
+        risk_budget / stop_fraction,
         equity * (0.5 if is_tick else 1.5),
     )
     leverage = min(settings.bots.default_leverage, settings.bots.max_leverage)
@@ -466,6 +560,24 @@ def _open_position(
     ok, reason = _risk_ok(settings, account, state, notional, margin)
     if not ok:
         return None
+    try:
+        validate_liquidation_guard(
+            provisional,
+            leverage=leverage,
+            maintenance_margin_pct=settings.futures.maintenance_margin_pct,
+            max_fraction=settings.ev_gate.max_stop_fraction_of_liquidation,
+        )
+    except BracketError as exc:
+        session.add(
+            BotDecision(
+                account_id=account.id,
+                symbol=signal["symbol"],
+                action="bracket_reject",
+                confidence=signal["confidence"],
+                reason=str(exc)[:300],
+            )
+        )
+        return None
     slippage = price * settings.futures.slippage_bps / 10_000.0
     fill = price + slippage if signal["side"] == "long" else price - slippage
     quantity = margin * leverage / fill
@@ -474,29 +586,24 @@ def _open_position(
     account.cash -= fee
     account.realized_pnl -= fee
     account.fees_paid += fee
-    stop = (
-        fill * (1 - signal["stop_distance"])
-        if signal["side"] == "long"
-        else fill * (1 + signal["stop_distance"])
-    )
-    strategy = STRATEGIES.get(normalize_strategy_key(account.strategy))
-    tp_multiple = strategy.tp_multiple if strategy else 1.5
-    time_stop_minutes = strategy.time_stop_minutes if strategy else settings.bots.time_stop_minutes
-    take_profit = (
-        fill * (1 + signal["stop_distance"] * tp_multiple)
-        if signal["side"] == "long"
-        else fill * (1 - signal["stop_distance"] * tp_multiple)
+    bracket = resolve_bracket(
+        side=signal["side"],
+        entry_price=fill,
+        preset=preset,
+        atr_pct=float(signal.get("atr_pct", 0.0025)) * 100.0,
+        tp_multiple=tp_multiple,
+        stop_atr_multiple=strategy.stop_atr_multiple if strategy else 8.0,
+        min_stop_pct=(strategy.min_stop_pct * 100.0) if strategy else 2.0,
+        max_stop_pct=(strategy.max_stop_pct * 100.0) if strategy else 3.0,
+        max_hold_seconds=hold_seconds,
     )
     liquidation = _liquidation_price(
         signal["side"], fill, leverage, settings.futures.maintenance_margin_pct
     )
-    time_stop_delta = (
-        timedelta(seconds=TICK_HOLD_SECONDS)
-        if is_tick
-        else timedelta(minutes=TIMEFRAME_HOLD_MINUTES.get(account.timeframe, time_stop_minutes))
-    )
+    time_stop_delta = timedelta(seconds=bracket.max_hold_seconds)
     position = BotPosition(
         account_id=account.id,
+        bracket_id=bracket.bracket_id,
         symbol=signal["symbol"],
         side=signal["side"],
         quantity=quantity,
@@ -504,8 +611,8 @@ def _open_position(
         notional=notional,
         margin=margin,
         leverage=leverage,
-        stop_price=stop,
-        take_profit_price=take_profit,
+        stop_price=bracket.stop_price,
+        take_profit_price=bracket.take_profit_price,
         liquidation_price=liquidation,
         time_stop_at=datetime.now(UTC) + time_stop_delta,
         status="open",
@@ -533,6 +640,13 @@ def _open_position(
                     "directional": signal["directional"],
                     "onchain": signal.get("onchain"),
                     "orderbook_imbalance": signal.get("orderbook_imbalance"),
+                    "p_win": ev.p_win,
+                    "bracket_id": bracket.bracket_id,
+                    "bracket_preset": bracket.preset,
+                    "ev_expected_gross_pct": ev.expected_gross_pct,
+                    "ev_cost_pct": ev.cost_pct,
+                    "ev_net_edge_pct": ev.net_edge_pct,
+                    "ev_reason": ev.reason,
                 }
             ),
         )
@@ -643,6 +757,33 @@ def _check_exits(
         ):
             _close_position(session, settings, feed, position, reason="liquidation")
             continue
+        strategy = STRATEGIES.get(normalize_strategy_key(account.strategy))
+        break_even_r = strategy.break_even_r if strategy else 0.5
+        cost_pct = (
+            settings.futures.taker_fee_pct * 2.0 + settings.futures.slippage_bps / 100.0 * 2.0
+        )
+        if unlock_break_even(
+            position.side,
+            position.entry_price,
+            position.take_profit_price,
+            price,
+            break_even_r,
+        ):
+            target_stop = break_even_price(position.side, position.entry_price, cost_pct)
+            moved = (position.side == "long" and position.stop_price < target_stop < price) or (
+                position.side == "short" and position.stop_price > target_stop > price
+            )
+            if moved:
+                position.stop_price = target_stop
+                session.add(
+                    BotDecision(
+                        account_id=account.id,
+                        symbol=position.symbol,
+                        action="move_break_even",
+                        confidence=1.0,
+                        reason=f"Stop moved to break-even {target_stop:.8f}",
+                    )
+                )
         if (position.side == "long" and price <= position.stop_price) or (
             position.side == "short" and price >= position.stop_price
         ):
@@ -852,9 +993,9 @@ def _bot_detail(
     is_tick = account.timeframe == "1s"
     if is_tick:
         entry_rule = "1s tick momentum: enter with the last 5–12 mark move (≥0.02%)."
-        stop_rule = "0.15% fixed stop"
-        take_profit_rule = "1R (0.15%)"
-        max_hold = f"{TICK_HOLD_SECONDS} seconds"
+        stop_rule = "0.30% fixed stop"
+        take_profit_rule = "0.50% fixed take-profit"
+        max_hold = "5 minutes"
         scan_rule = "every 1 second"
     else:
         entry_rules = {
@@ -928,6 +1069,14 @@ def _bot_detail(
             "scan": scan_rule,
             "risk_pct": 0.05 if is_tick else settings.bots.risk_per_trade_pct,
             "leverage": min(settings.bots.default_leverage, settings.bots.max_leverage),
+            "ev_gate": (
+                f"TP >= {settings.ev_gate.min_tp_cost_multiple:.0f}x cost; "
+                + (
+                    "positive net edge required"
+                    if account.timeframe in settings.ev_gate.require_probability_edge_timeframes
+                    else "net edge monitored"
+                )
+            ),
         },
         "last_scan_at": account.last_scan_at.isoformat() if account.last_scan_at else None,
         "last_signal_count": account.last_signal_count,
@@ -962,6 +1111,7 @@ def _bot_detail(
         "open_positions": [
             {
                 "id": position.id,
+                "bracket_id": position.bracket_id,
                 "symbol": position.symbol,
                 "side": position.side,
                 "quantity": position.quantity,

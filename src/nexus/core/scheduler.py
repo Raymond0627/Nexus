@@ -18,6 +18,7 @@ from nexus.ai.router import NewsAIAnalyzer
 from nexus.core.settings import Settings
 from nexus.execution import bots as bot_engine
 from nexus.execution import futures_paper
+from nexus.execution.brackets import unprotected_counts
 from nexus.execution.paper import check_stops, record_portfolio_snapshot
 from nexus.ingestion.candles import refresh_recent_candles
 from nexus.ingestion.derivatives import refresh_derivatives
@@ -184,6 +185,16 @@ class MarketScheduler:
                 max_instances=1,
                 coalesce=True,
             )
+        self.scheduler.add_job(
+            self.audit_brackets,
+            trigger="interval",
+            seconds=300,
+            id="audit_brackets",
+            replace_existing=True,
+            next_run_time=datetime.now(UTC) + timedelta(seconds=30),
+            max_instances=1,
+            coalesce=True,
+        )
         self.scheduler.start()
         self._started = True
         logger.info(
@@ -416,3 +427,21 @@ class MarketScheduler:
             )
         logger.info("Bot timeframe candle refresh: %s", stats)
         return stats
+
+    def audit_brackets(self) -> dict[str, int]:
+        with self.database.session() as session:
+            counts = unprotected_counts(session)
+            if counts["bots"] or counts["futures"]:
+                add_event(
+                    session,
+                    component="paper_execution",
+                    severity="warning",
+                    event_type="unprotected_positions",
+                    message=(
+                        f"Unprotected positions detected: bots={counts['bots']} "
+                        f"futures={counts['futures']}"
+                    ),
+                )
+        if counts["bots"] or counts["futures"]:
+            logger.warning("Unprotected positions: %s", counts)
+        return counts

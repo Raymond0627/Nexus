@@ -21,6 +21,7 @@ class StrategyParams:
     trend_filter: bool = False
     probability_alignment: bool = False
     allow_short: bool = True
+    break_even_r: float = 0.5
 
 
 STRATEGIES: dict[str, StrategyParams] = {
@@ -70,8 +71,6 @@ TIMEFRAME_HOLD_MINUTES = {
     "30m": 240,
     "1h": 480,
 }
-TICK_STOP_PCT = 0.0015
-TICK_HOLD_SECONDS = 30
 TICK_MAX_POSITIONS = 3
 
 

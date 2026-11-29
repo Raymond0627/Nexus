@@ -338,6 +338,7 @@ Equity, cash, margin used, unrealized/realized P&L, open positions, drawdown.
 | `realized_pnl`, `fees_paid`, `funding_paid` | Performance |
 | `day_date`, `day_start_equity` | Daily loss gate |
 | `last_entry_minute` | Entry throttle key |
+| `last_ev_log_minute` | 1s EV rejection log throttle |
 | `last_scan_at`, `last_signal_count` | Diagnostics |
 | `enabled` | Start/stop state |
 | `created_at`, `updated_at` | UTC |
@@ -347,6 +348,7 @@ Equity, cash, margin used, unrealized/realized P&L, open positions, drawdown.
 | Column | Notes |
 |---|---|
 | `account_id`, `symbol`, `side` | Identity |
+| `bracket_id` | Bracket identifier from the manager |
 | `quantity`, `entry_price`, `entry_time` | Entry |
 | `notional`, `margin`, `leverage` | Sizing |
 | `stop_price`, `take_profit_price`, `liquidation_price` | Risk |
@@ -374,6 +376,29 @@ Equity curve points: cash, equity, margin used, realized/unrealized P&L, open po
 | `created_at` | UTC |
 
 Index: `(account_id, created_at)`.
+
+#### `ev_decisions`
+
+Audit log for the fee-aware expected-value gate.
+
+| Column | Notes |
+|---|---|
+| `account_id`, `symbol`, `timeframe`, `strategy`, `side` | Candidate identity |
+| `p_win` | Probability used for the target-before-stop estimate |
+| `tp_pct`, `stop_pct`, `hold_minutes` | Bracket assumptions |
+| `expected_gross_pct` | `p_win × TP − (1−p_win) × stop` |
+| `cost_pct` | Fees + two-sided slippage + expected funding |
+| `net_edge_pct` | Expected gross minus cost |
+| `min_required_edge_pct` | Configurable edge threshold |
+| `tp_cost_multiple` | TP divided by round-trip cost |
+| `accepted` | Gate decision |
+| `reason` | Human-readable rejection/acceptance reason |
+| `bracket_preset` | `scalp_05`, `scalp_03`, or `volatility_scaled` |
+| `created_at` | UTC |
+
+Index: `(account_id, created_at)`.
+
+**1s rejection logging** is throttled to one row per account per minute to avoid 86k rows/day; accepted 1s trades and all candle-bot candidates are logged individually.
 
 ---
 
@@ -420,6 +445,7 @@ erDiagram
     BOT_ACCOUNTS ||--o{ BOT_POSITIONS : "owns"
     BOT_ACCOUNTS ||--o{ BOT_SNAPSHOTS : "snapshots"
     BOT_ACCOUNTS ||--o{ BOT_DECISIONS : "logs"
+    BOT_ACCOUNTS ||--o{ EV_DECISIONS : "gates"
 ```
 
 Most relationships are logical IDs rather than enforced foreign keys, except the news mapping and several cascade rules. The application validates ownership and status before mutating.

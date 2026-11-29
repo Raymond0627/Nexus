@@ -128,6 +128,17 @@ class FuturesConfig(BaseModel):
         return self
 
 
+class EvGateConfig(BaseModel):
+    """Fee-aware expected-value gate for bot entries."""
+
+    enabled: bool = True
+    min_edge_multiple: float = Field(default=0.0, ge=0, le=10)
+    min_tp_cost_multiple: float = Field(default=3.0, ge=0, le=20)
+    require_probability_edge_timeframes: list[str] = Field(default_factory=lambda: ["1s"])
+    funding_period_hours: float = Field(default=8.0, gt=0, le=24)
+    max_stop_fraction_of_liquidation: float = Field(default=0.3, gt=0, le=1)
+
+
 class ProviderConfig(BaseModel):
     binance_base_url: str = "https://api.binance.com"
     coingecko_base_url: str = "https://api.coingecko.com/api/v3"
@@ -270,6 +281,7 @@ class Settings(BaseSettings):
     trading: TradingConfig = Field(default_factory=TradingConfig)
     futures: FuturesConfig = Field(default_factory=FuturesConfig)
     bots: BotsConfig = Field(default_factory=BotsConfig)
+    ev_gate: EvGateConfig = Field(default_factory=EvGateConfig)
     providers: ProviderConfig = Field(default_factory=ProviderConfig)
     universe: UniverseConfig = Field(default_factory=UniverseConfig)
     analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)

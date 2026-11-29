@@ -669,6 +669,7 @@ class DirectionalResponse(BaseModel):
 
 class BotPositionRow(BaseModel):
     id: int
+    bracket_id: str = ""
     symbol: str
     side: str
     quantity: float

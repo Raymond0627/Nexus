@@ -1070,6 +1070,11 @@ def get_bot_signals(
             continue
         price = float(price)
         stop_distance = float(candidate["stop_distance"])
+        if is_tick:
+            stop_distance = 0.003
+            tp_distance = 0.005
+        else:
+            tp_distance = stop_distance * tp_multiple
         notional = min(risk_budget / stop_distance, equity * notional_cap)
         margin = min(notional / leverage, equity * margin_cap_pct)
         if margin < 10:
@@ -1077,10 +1082,10 @@ def get_bot_signals(
         side = str(candidate["side"])
         if side == "long":
             stop_price = price * (1.0 - stop_distance)
-            take_profit_price = price * (1.0 + stop_distance * tp_multiple)
+            take_profit_price = price * (1.0 + tp_distance)
         else:
             stop_price = price * (1.0 + stop_distance)
-            take_profit_price = price * (1.0 - stop_distance * tp_multiple)
+            take_profit_price = price * (1.0 - tp_distance)
         rows.append(
             {
                 "symbol": candidate["symbol"],

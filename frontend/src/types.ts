@@ -655,6 +655,7 @@ export interface DirectionalResponse {
 
 export interface BotPosition {
   id: number;
+  bracket_id: string;
   symbol: string;
   side: string;
   quantity: number;
@@ -696,6 +697,7 @@ export interface BotSummary {
     scan: string;
     risk_pct: number;
     leverage: number;
+    ev_gate: string;
   };
   last_scan_at: string | null;
   last_signal_count: number;

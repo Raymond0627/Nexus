@@ -4,7 +4,7 @@
 **Mode:** paper only; live order placement is disabled  
 **Backend:** Python 3.12 · FastAPI · SQLAlchemy · SQLite (WAL) · pandas · XGBoost  
 **Frontend:** React 18 · Vite · TypeScript · Recharts · lightweight-charts  
-**Current release:** `496e1a2` (see the repository history for the exact commit)
+**Current release:** Phase B — fee-aware EV gate + bracket manager (see `git log -1`)
 
 ---
 
@@ -523,7 +523,7 @@ The UI displays a plan derived from the account + strategy:
 - Leverage
 - Scan cadence
 
-The 1s mode uses live mark ticks, not historical 1s candles. It enters with short-term tick momentum, uses a 0.15% stop/TP, holds at most 30 seconds, and caps at 3 positions.
+The 1s mode uses live mark ticks, not historical 1s candles. It enters with short-term tick momentum, uses the `scalp_05` bracket (0.5% TP / 0.3% stop, 5-minute max hold), caps at 3 positions, and is subject to the EV gate.
 
 ### 11.4 Bot execution loop
 
@@ -592,7 +592,18 @@ Screening replay results (Nov 23–28, 2026):
 
 ### 11.7 Current 1s demo caveat
 
-The 1s tick scalper is intentionally experimental. It trades frequently, but 0.15% targets are small relative to round-trip fees and slippage. In the current live demo it has been negative after fees. It is not the same as the selective 1m/5m strategies and should be evaluated separately.
+The 1s tick scalper is intentionally experimental. It now uses the `scalp_05` bracket (0.5% TP / 0.3% stop, 5-minute max hold) and must pass the EV gate. The earlier 0.15% target was below fee+slippage breakeven and produced negative live paper results. The 1s demo remains separate from the selective 1m/5m strategies.
+
+### 11.8 EV gate and bracket manager (Phase B)
+
+The first scalping-improvement release adds:
+
+- **Fee-aware EV gate** (`src/nexus/execution/ev_gate.py`): computes expected gross move from `p_win`, target, and stop; subtracts entry/exit fees, two-sided slippage, and expected funding; requires `TP >= min_tp_cost_multiple * cost`; the 1s timeframe also requires non-negative net edge. Every accepted/rejected candidate is written to `ev_decisions`.
+- **Bracket manager** (`src/nexus/execution/brackets.py`): presets `scalp_05` (0.5/0.3), `scalp_03` (0.3/0.2), and `volatility_scaled`; builds entry/stop/TP atomically; stores `bracket_id`; checks that the stop is within a configurable fraction of the liquidation distance.
+- **Break-even** moves the stop to entry plus round-trip costs after price travels a configurable fraction of the way to target.
+- **Unprotected-position audit** runs every 5 minutes and logs a warning event if a bot or manual futures position lacks a stop or TP.
+
+The candle-timeframe bots currently enforce the TP/cost multiple and log net edge for calibration; the 1s timeframe enforces the probability edge immediately. This staged rollout avoids discarding the existing 1m/5m strategies before their hit-rate calibration is available.
 
 ---
 
@@ -711,6 +722,7 @@ See [API.md](API.md) for the full endpoint catalog and examples.
 | `run_bot_traders` | 15 s | Candle-timeframe bots |
 | `run_tick_bot_traders` | 1 s | 1s tick bots |
 | `refresh_bot_timeframes` | 120 s | 5m/15m/30m/1h candles for active bots |
+| `audit_brackets` | 300 s | Warn if any open position lacks a stop or take-profit |
 
 `max_instances=1` and `coalesce=True` prevent overlapping runs. A high-frequency job can skip a tick when the previous run is still active; that is expected and visible in logs.
 

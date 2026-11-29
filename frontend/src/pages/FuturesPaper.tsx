@@ -793,6 +793,7 @@ export function FuturesPaper() {
                   <div><span>Take profit</span><strong>{bot.plan.take_profit}</strong></div>
                   <div><span>Max hold</span><strong>{bot.plan.max_hold}</strong></div>
                   <div><span>Risk</span><strong>{bot.plan.risk_pct}% · {bot.plan.leverage}x</strong></div>
+                  <div><span>EV gate</span><strong>{bot.plan.ev_gate}</strong></div>
                 </div>
                 <div className="futures-bot-metrics">
                   <span>Equity <strong>{money(bot.equity)}</strong></span>
